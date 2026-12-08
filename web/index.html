@@ -5,9 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Waffer - Agentic WAF</title>
   <link rel="icon" type="image/png" href="/logo.png" />
+  <style>
+    html,body{background:#070b14;margin:0}
+    .preloader{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:#070b14}
+  </style>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <!-- Boot Preloader -->
+  <div id="app-preloader" class="preloader">
+    <div class="preloader-inner">
+      <img src="/splash-logo.png" alt="WAFfer Web Application Firewall" class="preloader-logo" />
+      <div class="preloader-track">
+        <div id="loader-bar" class="preloader-bar" style="width:15%"></div>
+      </div>
+      <div class="preloader-meta">
+        <span id="loader-status">Loading interface...</span>
+        <span id="loader-pct">15%</span>
+      </div>
+    </div>
+  </div>
+
   <!-- Auth / Initial Setup Screen -->
   <div id="auth-screen" class="auth-wrap hidden">
     <div class="auth-card">

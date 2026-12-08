@@ -117,17 +117,65 @@ function toast(title, msg, severity = 'info') {
   setTimeout(() => el.remove(), 6000);
 }
 
-// Auth flow
+// Preloader & Auth flow
+function setLoaderProgress(pct, label) {
+  const bar = $('loader-bar');
+  const pctEl = $('loader-pct');
+  const txtEl = $('loader-status');
+  if (bar) bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  if (pctEl) pctEl.textContent = `${Math.round(pct)}%`;
+  if (txtEl && label) txtEl.textContent = label;
+}
+
+function finishPreloader() {
+  const el = $('app-preloader');
+  if (!el || el.classList.contains('is-done')) return;
+  el.classList.add('is-done');
+  setTimeout(() => el.classList.add('hidden'), 320);
+}
+
+function waitForBootAssets() {
+  const tasks = [];
+  if (document.readyState !== 'complete' && typeof window.addEventListener === 'function') {
+    tasks.push(new Promise((res) => window.addEventListener('load', res, { once: true })));
+  }
+  const logo = document.querySelector ? document.querySelector('.preloader-logo') : null;
+  if (logo && !logo.complete && typeof logo.addEventListener === 'function') {
+    tasks.push(new Promise((res) => {
+      logo.addEventListener('load', res, { once: true });
+      logo.addEventListener('error', res, { once: true });
+    }));
+  }
+  if (!tasks.length) return Promise.resolve();
+  return Promise.race([
+    Promise.all(tasks),
+    new Promise((res) => setTimeout(res, 1500)),
+  ]);
+}
+
 async function checkAuth() {
-  const st = await api('/api/auth/status');
-  if (!st.initialized) {
-    $('setup-puburl').value = window.location.origin;
-    showAuth(false, false);
-  } else if (!st.authenticated) {
-    showAuth(true, false);
-  } else {
-    showAuth(true, true);
-    bootApp();
+  try {
+    setLoaderProgress(28, 'Loading interface assets...');
+    await waitForBootAssets();
+    setLoaderProgress(50, 'Verifying console session...');
+    const st = await api('/api/auth/status');
+    if (!st.initialized) {
+      $('setup-puburl').value = window.location.origin;
+      setLoaderProgress(100, 'Ready for setup');
+      showAuth(false, false);
+    } else if (!st.authenticated) {
+      setLoaderProgress(100, 'Authentication required');
+      showAuth(true, false);
+    } else {
+      showAuth(true, true);
+      await bootApp(true);
+      setLoaderProgress(100, 'Ready');
+      await new Promise((res) => setTimeout(res, 140));
+    }
+  } catch (_) {
+    setLoaderProgress(100, 'Loaded');
+  } finally {
+    finishPreloader();
   }
 }
 
@@ -204,16 +252,21 @@ function switchView(view) {
   refreshCurrentView();
 }
 
-async function bootApp() {
+async function bootApp(withProgress = false) {
+  if (withProgress) setLoaderProgress(66, 'Syncing fleet agents...');
   await loadAgentsDropdown();
+  if (withProgress) setLoaderProgress(82, 'Loading telemetry & rules...');
   await refreshCurrentView();
+  if (withProgress) setLoaderProgress(94, 'Connecting live stream...');
   await loadNotifications();
   connectSSE();
-  setInterval(() => {
-    if (state.view === 'overview' || state.view === 'agents') {
-      refreshCurrentView();
-    }
-  }, 10000);
+  if (!state.pollTimer) {
+    state.pollTimer = setInterval(() => {
+      if (state.view === 'overview' || state.view === 'agents') {
+        refreshCurrentView();
+      }
+    }, 10000);
+  }
 }
 
 async function refreshCurrentView() {
