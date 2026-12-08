@@ -228,6 +228,43 @@ func (p *ProxyWAF) SetMode(m string) {
 	p.inspector.SetMode(m)
 }
 
+func decodeQueryString(raw string) string {
+	cur := raw
+	for i := 0; i < 2; i++ {
+		next, err := url.QueryUnescape(cur)
+		if err != nil || next == "" || next == cur {
+			break
+		}
+		cur = next
+		if !strings.Contains(cur, "%") {
+			break
+		}
+	}
+	return cur
+}
+
+func normalizeInspectionBody(raw, contentType string, forceForm bool) string {
+	if raw == "" {
+		return ""
+	}
+	trimmed := strings.TrimSpace(raw)
+	isJSON := strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
+	ct := strings.ToLower(contentType)
+	if (forceForm && !isJSON) || strings.Contains(ct, "x-www-form-urlencoded") {
+		dec := decodeQueryString(raw)
+		if dec != raw {
+			return dec
+		}
+		return raw
+	}
+	if strings.Contains(raw, "%") {
+		if dec, err := url.PathUnescape(raw); err == nil && dec != "" && dec != raw {
+			return dec
+		}
+	}
+	return raw
+}
+
 func (p *ProxyWAF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var bodyBytes []byte
 	if r.Body != nil {
@@ -241,11 +278,8 @@ func (p *ProxyWAF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Closer: origBody,
 		}
 	}
-	bodyStr := string(bodyBytes)
-	rawQuery, _ := url.QueryUnescape(r.URL.RawQuery)
-	if rawQuery == "" {
-		rawQuery = r.URL.RawQuery
-	}
+	bodyStr := normalizeInspectionBody(string(bodyBytes), r.Header.Get("Content-Type"), false)
+	rawQuery := decodeQueryString(r.URL.RawQuery)
 	headersStr := flattenHeaders(r.Header)
 	srcIP := extractIP(r)
 	ua := r.UserAgent()
@@ -259,6 +293,7 @@ func (p *ProxyWAF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		UserAgent:     trunc(ua, 300),
 		HeadersSample: trunc(headersStr, 4096),
 		BodySample:    trunc(bodyStr, 4096),
+		InspectBody:   trunc(bodyStr, 65536),
 	}
 
 	if blocked, matchedRule := p.inspector.InspectPre(rr, false); blocked {
@@ -333,6 +368,9 @@ func flattenHeaders(h http.Header) string {
 func extractIP(r *http.Request) string {
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		return strings.TrimSpace(strings.Split(xff, ",")[0])
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		return xri
 	}
 	host := r.RemoteAddr
 	if idx := strings.LastIndex(host, ":"); idx > 0 {

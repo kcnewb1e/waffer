@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,6 +85,8 @@ func detectOpenBasedirLists() [][]string {
 		"/etc/php/*/fpm/pool.d/*.conf",
 		"/etc/php.ini",
 		"/etc/php/*/fpm/php.ini",
+		"/www/server/php/*/etc/php-fpm.d/*.conf",
+		"/www/server/php/*/etc/php.ini",
 	}
 	var all [][]string
 	for _, g := range globs {
@@ -256,7 +257,8 @@ func (s *SensorServer) handleConn(conn net.Conn) {
 	}
 
 	path, rawQ := splitURI(msg.URI)
-	combinedBody := msg.Body
+	decodedBody := normalizeInspectionBody(msg.Body, msg.Headers, true)
+	combinedBody := decodedBody
 	if msg.Files != "" {
 		if combinedBody != "" {
 			combinedBody += "\n"
@@ -274,6 +276,7 @@ func (s *SensorServer) handleConn(conn net.Conn) {
 		UserAgent:     trunc(msg.UA, 300),
 		HeadersSample: trunc(msg.Headers, 4096),
 		BodySample:    trunc(combinedBody, 4096),
+		InspectBody:   trunc(combinedBody, 65536),
 	}
 
 	blocked, rule := s.inspector.InspectPre(rr, false)
@@ -295,10 +298,7 @@ func splitURI(rawURI string) (string, string) {
 	rawQ := ""
 	if idx := strings.Index(rawURI, "?"); idx >= 0 {
 		path = rawURI[:idx]
-		rawQ = rawURI[idx+1:]
-		if dec, err := url.QueryUnescape(rawQ); err == nil && dec != "" {
-			rawQ = dec
-		}
+		rawQ = decodeQueryString(rawURI[idx+1:])
 	}
 	return path, rawQ
 }
@@ -360,6 +360,8 @@ func ProvisionPHPSensor(endpoint string, webroots []string) (deployed map[string
 		outLines = append(outLines, targetLine)
 		if err := os.WriteFile(iniPath, []byte(strings.Join(outLines, "\n")+"\n"), 0644); err == nil {
 			newlyActivated = true
+		} else {
+			return deployed, newlyActivated, fmt.Errorf("write %s: %w", iniPath, err)
 		}
 		writeChainMapPHP(chainPath, chainMap)
 	}
@@ -450,7 +452,11 @@ func looksLikePHPWebroot(root string) bool {
 }
 
 func reloadPHPFPM() {
-	for _, svc := range []string{"php-fpm", "php8.3-fpm", "php8.2-fpm", "php8.1-fpm", "php8.0-fpm", "php7.4-fpm", "php82-php-fpm", "php83-php-fpm"} {
+	for _, svc := range []string{
+		"php-fpm", "php8.4-fpm", "php8.3-fpm", "php8.2-fpm", "php8.1-fpm", "php8.0-fpm", "php7.4-fpm",
+		"php82-php-fpm", "php83-php-fpm", "php84-php-fpm",
+		"php-fpm-74", "php-fpm-80", "php-fpm-81", "php-fpm-82", "php-fpm-83", "php-fpm-84",
+	} {
 		_ = exec.Command("systemctl", "reload", svc).Run()
 	}
 }

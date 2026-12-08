@@ -30,6 +30,7 @@ type RecentRequest struct {
 	UserAgent     string
 	HeadersSample string
 	BodySample    string
+	InspectBody   string
 	Status        int
 }
 
@@ -122,7 +123,11 @@ func (ins *Inspector) InspectPre(req RecentRequest, fromLog bool) (blocked bool,
 		return false, shared.WAFRule{}
 	}
 
-	if rule, mField, mSample, ok := ins.engine.MatchDetailed(req.Path, req.Query, req.BodySample, req.HeadersSample, req.UserAgent, req.SourceIP); ok {
+	bodyForMatch := req.InspectBody
+	if bodyForMatch == "" {
+		bodyForMatch = req.BodySample
+	}
+	if rule, mField, mSample, ok := ins.engine.MatchDetailed(req.Path, req.Query, bodyForMatch, req.HeadersSample, req.UserAgent, req.SourceIP); ok {
 		mode := ins.Mode()
 		action := "blocked"
 		status := http.StatusForbidden

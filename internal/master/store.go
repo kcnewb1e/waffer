@@ -227,7 +227,7 @@ func (s *Store) seedBuiltinRules() error {
 		{
 			ID: "rule_builtin_xss", AgentID: "*", Name: "XSS Script, Event & URI Injection",
 			Category: "xss", Severity: "medium", Source: "builtin", TargetField: "any",
-			Pattern: `(?i)(<\s*/?\s*(?:script|iframe|object|embed|applet)\b|<[a-z]{1,16}(?:\s|/|%2f)[^>]{0,220}\bon(?:abort|animation\w*|auxclick|before\w*|blur|bounce|canplay\w*|change|click|contextmenu|copy|cut|dblclick|drag\w*|durationchange|ended|error|focus\w*|formdata|hashchange|input|invalid|key\w*|load\w*|message|mouse\w*|pageshow|paste|play\w*|pointer\w*|popstate|progress|ratechange|reset|resize|scroll|search|seek\w*|select|show|start|submit|timeupdate|toggle|touch\w*|transitionend|unload|volumechange|waiting|wheel)\s*=|(?:javascript|vbscript)\s*:|data\s*:\s*text/html|String\.fromCharCode\s*\(|\bdocument\.(?:cookie|domain)\b)`,
+			Pattern: `(?i)(<\s*/?\s*(?:script|iframe|object|embed|applet)\b|<[a-z]{1,16}(?:\s|/|%2f)[^>]{0,220}\bon(?:abort|animation\w*|auxclick|before\w*|begin|blur|bounce|canplay\w*|change|click|contextmenu|copy|cut|dblclick|drag\w*|durationchange|ended|error|finish|focus\w*|formdata|hashchange|input|invalid|key\w*|load\w*|message|mouse\w*|pageshow|paste|play\w*|pointer\w*|popstate|progress|ratechange|reset|resize|scroll|search|seek\w*|select|show|start|submit|timeupdate|toggle|touch\w*|transitionend|unload|volumechange|waiting|wheel)\s*=|(?:javascript|vbscript)\s*:|data\s*:\s*text/html|String\.fromCharCode\s*\(|\bdocument\.(?:cookie|domain)\b)`,
 			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects tag, obfuscated attribute event handler, and dangerous URI XSS vectors", CreatedAt: now,
 		},
 		{

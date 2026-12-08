@@ -631,3 +631,78 @@ func TestSensorServerFallbackWhenDefaultPortBusy(t *testing.T) {
 		t.Fatalf("expected non-empty sensor endpoint")
 	}
 }
+
+func TestFormURLEncodedStoredXSSBlockedInProxyAndSensor(t *testing.T) {
+	eng := NewRuleEngine()
+	eng.UpdateRules("h1", []shared.WAFRule{
+		{
+			ID:          "rule_builtin_xss",
+			Name:        "XSS Script, Event & URI Injection",
+			Category:    "xss",
+			Severity:    "medium",
+			TargetField: "any",
+			Pattern:     `(?i)(<\s*/?\s*(?:script|iframe|object|embed|applet)\b|<[a-z]{1,16}(?:\s|/|%2f)[^>]{0,220}\bon(?:abort|animation\w*|begin|error|focus\w*|load\w*|start|toggle)\s*=)`,
+			IsRegex:     true,
+			Action:      "block",
+			Enabled:     true,
+		},
+	})
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer upstream.Close()
+
+	pw, err := NewProxyWAF("agt_wp", "proxy", upstream.URL, eng, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	formPayloads := []string{
+		"author=tester&comment=%3Cscript%3Ealert%281%29%3C%2Fscript%3E&comment_post_ID=2",
+		"author=tester&comment=%3Cimg+src%3Dx+onerror%3Dalert%281%29%3E&comment_post_ID=2",
+	}
+	for _, fp := range formPayloads {
+		req := httptest.NewRequest(http.MethodPost, "/wp-comments-post.php", strings.NewReader(fp))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.RemoteAddr = "203.0.113.77:51234"
+		rec := httptest.NewRecorder()
+		pw.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected ProxyWAF to block URL-encoded WordPress comment XSS (%s), got status %d", fp, rec.Code)
+		}
+	}
+
+	// Verify PHP SensorServer path (http_build_query($_POST)) blocks the same encoded payload
+	ins := NewInspector("agt_wp", "auto", eng, nil, nil, nil)
+	srv := NewSensorServer("127.0.0.1:0", ins)
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	if err := srv.Start(stopCh); err != nil {
+		t.Fatal(err)
+	}
+
+	conn, err := net.Dial("tcp", srv.Endpoint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	msg := sensorMessage{
+		Phase:  "pre",
+		ReqID:  "req_wp_1",
+		IP:     "203.0.113.77",
+		Method: "POST",
+		URI:    "/wp-comments-post.php",
+		Body:   formPayloads[1],
+	}
+	b, _ := json.Marshal(msg)
+	_, _ = conn.Write(append(b, '\n'))
+
+	var rep sensorReply
+	if err := json.NewDecoder(conn).Decode(&rep); err != nil {
+		t.Fatalf("decode sensor reply: %v", err)
+	}
+	if rep.Action != "block" {
+		t.Fatalf("expected PHP SensorServer to block URL-encoded POST XSS, got %+v", rep)
+	}
+}
