@@ -221,38 +221,80 @@ func (s *Store) seedBuiltinRules() error {
 		{
 			ID: "rule_builtin_sqli", AgentID: "*", Name: "SQL Injection Core",
 			Category: "sqli", Severity: "high", Source: "builtin", TargetField: "any",
-			Pattern: `(?i)(union\s+(all\s+)?select|sleep\(\s*\d+\s*\)|benchmark\(\s*\d+|waitfor\s+delay|information_schema\.tables|'\s*or\s+['\d]+=['\d]+|"\s*or\s+["\d]+=["\d]+)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects common SQL injection payloads", CreatedAt: now,
+			Pattern: `(?i)(union(?:\s|/\*[^*]*\*/)+\s*(?:all\s+)?select\b|sleep\(\s*\d+\s*\)|pg_sleep\(\s*\d+\s*\)|benchmark\(\s*\d+\s*,|waitfor\s+delay\s+['"]?\d|dbms_pipe\.receive_message|information_schema\.(tables|columns|schemata)|(?:extractvalue|updatexml|load_file)\s*\(|into\s+(?:out|dump)file\b|xp_cmdshell|@@version\b|\bhaving\s+1\s*=\s*1\b|['"]\s*(?:\)|/\*[^*]*\*/)?\s*(?:or|and)\s+(?:['"\w]+\s*=\s*['"\w]+|true\b|not\s+false\b|sleep\()|\b(?:or|and)\s+\d{1,5}\s*=\s*\d{1,5}\s*(?:--|\+|#|/\*|$)|^['"]\s*(?:--|#)$|['"];\s*(?:drop|select|insert|update|delete|exec)\b)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects union, time/error-based, stacked, and auth-bypass SQLi patterns", CreatedAt: now,
 		},
 		{
-			ID: "rule_builtin_xss", AgentID: "*", Name: "XSS Script & Event Injection",
+			ID: "rule_builtin_xss", AgentID: "*", Name: "XSS Script, Event & URI Injection",
 			Category: "xss", Severity: "medium", Source: "builtin", TargetField: "any",
-			Pattern: `(?i)(<\s*/?\s*script\b|javascript\s*:|on(error|load|mouseover|focus|click|toggle|animationstart)\s*=|<\s*/?\s*(iframe|svg|object|embed)\b[^>]*>)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects reflected/stored XSS vectors", CreatedAt: now,
+			Pattern: `(?i)(<\s*/?\s*(?:script|iframe|object|embed|applet)\b|<[a-z]{1,16}(?:\s|/|%2f)[^>]{0,220}\bon(?:abort|animation\w*|auxclick|before\w*|blur|bounce|canplay\w*|change|click|contextmenu|copy|cut|dblclick|drag\w*|durationchange|ended|error|focus\w*|formdata|hashchange|input|invalid|key\w*|load\w*|message|mouse\w*|pageshow|paste|play\w*|pointer\w*|popstate|progress|ratechange|reset|resize|scroll|search|seek\w*|select|show|start|submit|timeupdate|toggle|touch\w*|transitionend|unload|volumechange|waiting|wheel)\s*=|(?:javascript|vbscript)\s*:|data\s*:\s*text/html|String\.fromCharCode\s*\(|\bdocument\.(?:cookie|domain)\b)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects tag, obfuscated attribute event handler, and dangerous URI XSS vectors", CreatedAt: now,
 		},
 		{
-			ID: "rule_builtin_lfi", AgentID: "*", Name: "Path Traversal & LFI",
+			ID: "rule_builtin_lfi", AgentID: "*", Name: "Path Traversal, Wrapper & LFI",
 			Category: "lfi", Severity: "high", Source: "builtin", TargetField: "any",
-			Pattern: `(?i)(\.\./\.\./|\.\.\\\.\.\\|/etc/passwd|/etc/shadow|/proc/self/environ|c:\\windows\\win\.ini|php://(filter|input))`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks directory traversal and local file inclusion", CreatedAt: now,
+			Pattern: `(?i)((?:\.\.|%2e%2e|%252e%252e|\.\.%c0%af|%c0%ae%c0%ae)(?:/|\\|%2f|%5c|%252f|%255c){2,}|\.\.(?:/|\\|%2f|%5c)(?:etc/|proc/|windows/|win\.ini|boot\.ini)|/etc/(?:passwd|shadow|issue|group|nginx/|apache2/)|/proc/(?:self|\d+)/(?:environ|cmdline|fd/|maps)|(?:[a-z]:)?\\windows\\(?:win\.ini|system\.ini|system32)|(?:php|expect|phar|zip|compress\.zlib|glob)://(?:filter|input|fd|memory|temp|\.|/)|\.php%00)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks plain/encoded directory traversal, OS sensitive reads, and PHP stream wrappers", CreatedAt: now,
 		},
 		{
-			ID: "rule_builtin_rce", AgentID: "*", Name: "OS Command Injection / RCE",
+			ID: "rule_builtin_rce", AgentID: "*", Name: "OS Command Injection & Code Execution",
 			Category: "rce", Severity: "critical", Source: "builtin", TargetField: "any",
-			Pattern: `(?i)(;\s*(cat|id|whoami|uname|wget|curl|nc|bash|sh|powershell|cmd\.exe)\b|\$\((curl|wget|id|whoami|bash)|` + "`" + `(id|whoami|uname)` + "`" + `|eval\s*\(\s*base64_decode)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks OS command injection and PHP eval probes", CreatedAt: now,
+			Pattern: `(?i)((?:[;|]|\|\||&&|\n)\s*(?:/usr/bin/|/bin/)?(?:cat|head|tail|id|whoami|uname|pwd|netstat|printenv|wget|curl|nc|ncat|socat|powershell|cmd\.exe|python[23]?|perl|ruby|mkfifo|(?:ba|z|da)?sh(?:\s+-[ci]|\s*/|[;|&]|$))(?:\s|[;|&` + "`" + `]|$|\$\{)|\$\((?:curl|wget|id|whoami|bash|sh|cat|python|perl)[^)\n]{0,120}\)|` + "`" + `(?:id|whoami|uname|cat|wget|curl)[^` + "`" + `\n]{0,80}` + "`" + `|\$\{IFS\}|/dev/(?:tcp|udp)/\d{1,3}\.|(?:eval|assert|system|passthru|shell_exec)\s*\(\s*(?:base64_decode|gzinflate|\$_(?:GET|POST|REQUEST|COOKIE)))`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks OS command injection, IFS/subshell bypasses, reverse shells, and PHP eval probes", CreatedAt: now,
 		},
 		{
-			ID: "rule_builtin_sensitive", AgentID: "*", Name: "Sensitive File & Secret Probe",
+			ID: "rule_builtin_ssti", AgentID: "*", Name: "Server-Side Template Injection (SSTI)",
+			Category: "ssti", Severity: "critical", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)(\{\{[^}\n]{0,160}(?:__class__|__mro__|__subclasses__|__globals__|__builtins__|__import__|lipsum|cycler|joiner|namespace|_self\.env|range\.constructor|constructor\.constructor|os\.popen|subprocess|7\s*\*\s*7|7\s*\*\s*'7')[^}\n]{0,160}\}\}|\$\{[^}\n]{0,160}(?:T\s*\(\s*java\.|java\.lang\.Runtime|ProcessBuilder|getRuntime\(\)|new\s+java\.)[^}\n]{0,160}\}|<%=?\s*(?:system|eval|exec|IO\.popen|File\.read|7\s*\*\s*7)\b|<#assign\b[^>\n]{0,140}freemarker\.template\.utility\.Execute|\$class\.inspect\b|\$\{\{<%\[%'"]\}\})`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects Jinja2, Twig, Nunjucks, Spring SpEL, ERB, Freemarker, and Velocity template RCE", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_ssrf", AgentID: "*", Name: "SSRF & Cloud Metadata Access",
+			Category: "ssrf", Severity: "high", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)(169\.254\.169\.254|169\.254\.170\.2|metadata\.google\.internal|100\.100\.100\.200|\b(?:gopher|dict|sftp|tftp|netdoc|jar)://|file:///|(?:[?&\s{,"']|^)(?:url|uri|target|dest|destination|callback|webhook|proxy|fetch|feed|redirect_uri)(?:["']?\s*[:=]\s*["']?)https?://(?:127\.0\.0\.1|0\.0\.0\.0|localhost|\[::1?\]|0x7f[0-9a-f]+|2130706433|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+)(?:[:/?#]|$))`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks cloud metadata SSRF, gopher/dict/file schemes, and private/loopback URL injection", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_xxe", AgentID: "*", Name: "XML External Entity (XXE), XSLT & SSI",
+			Category: "xxe", Severity: "critical", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)(<!\s*(?:DOCTYPE|ENTITY)\b[^>\n]{0,240}(?:\bSYSTEM\b|\bPUBLIC\b|\[<!ENTITY|%[a-z0-9_.-]+;)|<xi:include\b|<xsl:(?:stylesheet|transform|value-of|copy-of)\b[^>\n]{0,200}(?:system-property|document\(|php:function|xsl:version)|<!--\s*#(?:exec|include|config|printenv|echo)\b)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks XML external entity expansion, XSLT code execution, and SSI directives", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_nosql", AgentID: "*", Name: "NoSQL Operator & Expression Injection",
+			Category: "nosql", Severity: "high", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)(["']?\$(?:ne|gt|gte|lt|lte|eq|in|nin|regex|where|exists|elemMatch|expr)["']?\s*:|\[\s*\$(?:ne|gt|gte|lt|lte|eq|in|nin|regex|where|exists)\s*\]\s*=|\bthis\.password\s*\.match\s*\(|db\.[a-z_]+\.(?:find|insert|drop|mapReduce)\s*\()`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects MongoDB JSON/bracket operator injection and server-side JS expressions", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_proto", AgentID: "*", Name: "Prototype Pollution & Deserialization Gadget",
+			Category: "prototype_pollution", Severity: "high", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)(__proto__|constructor\s*(?:\[|\.)\s*prototype|Object\.prototype|\["constructor"\]\["prototype"\]|\brO0ABX[A-Za-z0-9+/=]{8,}|\bO:\d+:"[a-zA-Z0-9_\\]+":\d+:\{)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks JavaScript prototype pollution and PHP/Java serialized gadget payloads", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_crlf_ldap", AgentID: "*", Name: "CRLF Splitting, Log4Shell (JNDI) & LDAP/XPath",
+			Category: "crlf_ldap", Severity: "high", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)((?:%0d|%0a|%250d|%250a|%u000a|%u000d|%e5%98%8a|%e5%98%8d|\\r\\n)+\s*(?:set-cookie|location|content-type|content-length|x-[a-z0-9-]+|http/1\.)\s*:|\$\{(?:jndi|lower|upper|base64|sys|env|java):[^\n}]*(?:ldap|ldaps|rmi|dns|iiop|http|\$\{)|(?:\)\(\|\([a-z0-9_-]+=|\*\)\(&|\)\)\(%00|\*\)\(\|\()|(?:substring\s*\(\s*//[a-z*]|count\s*\(\s*/\*\s*\)|'\s*or\s+name\s*\(\s*\)\s*=))`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks CRLF HTTP response splitting, Log4Shell JNDI lookups, and LDAP/XPath filters", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_sensitive", AgentID: "*", Name: "Sensitive File, SCM & Management Probe",
 			Category: "scanner", Severity: "high", Source: "builtin", TargetField: "path",
-			Pattern: `(?i)^/(\.env|\.git(/|$)|\.svn/|\.htaccess|wp-config\.php\.bak|phpinfo\.php|composer\.(json|lock)|id_rsa)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks automated probing for secrets and config files", CreatedAt: now,
+			Pattern: `(?i)(^/(\.env(?:\.[a-z0-9._-]+)?|\.git(?:/|$)|\.svn(?:/|$)|\.hg(?:/|$)|\.bzr(?:/|$)|\.htaccess|\.htpasswd|\.ds_store|\.aws/|\.kube/|\.ssh/|id_rsa|id_ed25519|wp-config\.php(?:\.bak|\.old|\.save|~|_bak)|phpinfo\.php|composer\.(?:json|lock)|package-lock\.json|yarn\.lock|docker-compose\.ya?ml|dockerfile$|web\.config(?:\.bak)?|server-status|server-info|actuator/(?:env|heapdump|threaddump|beans|mappings|configprops)|(?:backup|dump|db|database)\.(?:sql|zip|tar\.gz|tgz)$)|/\.(?:git|env|svn)/)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks automated probing for secrets, SCM repos, dumps, and exposed management endpoints", CreatedAt: now,
 		},
 		{
-			ID: "rule_builtin_webshell_probe", AgentID: "*", Name: "Known Webshell Execution Probe",
+			ID: "rule_builtin_webshell_probe", AgentID: "*", Name: "Upload Bypass & Webshell Execution Probe",
 			Category: "webshell_probe", Severity: "critical", Source: "builtin", TargetField: "path",
-			Pattern: `(?i)(/(uploads|images|files|tmp)/.*\.(php[0-9]?|phtml|phar|aspx|jsp)$|/(c99|r57|wso|b374k|alfa|FilesMan)\.php$)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks execution attempts against webshells in upload paths", CreatedAt: now,
+			Pattern: `(?i)(/(?:uploads|wp-content/uploads|wp-content/cache|images|files|media|assets|tmp|temp)/.*\.(?:php[0-9]?|phtml|phar|pht|inc|aspx?|jspx?|cfm|cgi)(?:\.[a-z0-9]+)?$|/(?:c99|r57|wso|b374k|alfa|FilesMan|shell|cmd)\.(?:php[0-9]?|phtml|phar)$)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks execution attempts against uploaded scripts, double extensions, and known webshells", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_scanner_ua", AgentID: "*", Name: "Automated Exploit & Recon Scanner UA",
+			Category: "scanner", Severity: "medium", Source: "builtin", TargetField: "user_agent",
+			Pattern: `(?i)\b(sqlmap|nikto|acunetix|netsparker|appscan|nessus|openvas|masscan|nuclei|wpscan|gobuster|feroxbuster|ffuf|dirsearch|dirbuster|commix|xsstrike|dalfox|tplmap|sstimap|ssrfmap|hydra|medusa|havij|w3af|zgrab|arachni|skipfish|wapiti)\b`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks known offensive scanners and automated vulnerability fuzzers by User-Agent", CreatedAt: now,
 		},
 	}
 
@@ -264,9 +306,9 @@ func (s *Store) seedBuiltinRules() error {
 				return err
 			}
 		} else {
-			// Refresh builtin regex pattern safely while preserving user's enabled/hit_count state
-			_, _ = s.db.Exec(`UPDATE waf_rules SET pattern = ?, name = ?, reason = ? WHERE id = ? AND source = 'builtin'`,
-				r.Pattern, r.Name, r.Reason, r.ID)
+			// Refresh builtin signature safely while preserving user's enabled/action/hit_count state
+			_, _ = s.db.Exec(`UPDATE waf_rules SET pattern = ?, name = ?, reason = ?, target_field = ?, category = ?, severity = ? WHERE id = ? AND source = 'builtin'`,
+				r.Pattern, r.Name, r.Reason, r.TargetField, r.Category, r.Severity, r.ID)
 		}
 	}
 	return nil
