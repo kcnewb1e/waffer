@@ -506,16 +506,24 @@ window.openAgentDetail = async (id) => {
     const eps = (en.api_endpoints || []).slice(0, 25).map((e) => `<li><code>${esc(e.method)} ${esc(e.path)}</code> <span class="muted">(${esc(e.source)})</span></li>`).join('');
     const ports = (en.open_ports || []).map((p) => `${p.port}/${p.protocol}`).join(', ');
     const cov = en.coverage || {};
-    const badge = (on, extra = '') => on
-      ? `<span class="pill pill-active">ACTIVE</span>${extra ? ' <span class="muted small">' + esc(extra) + '</span>' : ''}`
-      : `<span class="pill pill-disabled">INACTIVE</span>`;
+    const badge = (on, extraHtml = '') => on
+      ? `<span class="pill pill-active">ACTIVE</span>${extraHtml ? ' ' + extraHtml : ''}`
+      : `<span class="pill pill-disabled">INACTIVE</span>${extraHtml ? ' ' + extraHtml : ''}`;
+    let proxyExtraHtml = '';
+    if (cov.inline_proxy && cov.proxy_listen) {
+      const proxyUrl = `http://127.0.0.1${cov.proxy_listen}`;
+      proxyExtraHtml = `<code style="font-size:11px;padding:2px 6px">${esc(proxyUrl)}</code> <span class="muted small">-&gt; ${esc(cov.proxy_upstream || a.upstream_url || '')}</span> <button type="button" class="btn btn-ghost small" style="padding:2px 8px;font-size:11px" onclick="copyText('${esc(proxyUrl)}')">${ICONS.copy}<span>Copy</span></button>`;
+      if (cov.proxy_note) proxyExtraHtml += `<div class="muted small" style="margin-top:4px">${esc(cov.proxy_note)}</div>`;
+    } else if (cov.proxy_note) {
+      proxyExtraHtml = `<span class="muted small">${esc(cov.proxy_note)}</span>`;
+    }
     covHtml = `
       <table>
         <tbody>
-          <tr><td>Log Watcher</td><td>${badge(cov.log_watcher, (cov.log_paths || []).join(', '))}</td></tr>
-          <tr><td>PHP Runtime Sensor</td><td>${badge(cov.php_sensor, (cov.php_pools || []).join(', '))}</td></tr>
-          <tr><td>File Scanner</td><td>${badge(cov.file_scanner, (en.webroots || []).join(', '))}</td></tr>
-          <tr><td>Inline Proxy WAF</td><td>${badge(cov.inline_proxy)}</td></tr>
+          <tr><td>Log Watcher</td><td>${badge(cov.log_watcher, cov.log_paths && cov.log_paths.length ? `<span class="muted small">${esc(cov.log_paths.join(', '))}</span>` : '')}</td></tr>
+          <tr><td>PHP Runtime Sensor</td><td>${badge(cov.php_sensor, cov.php_pools && cov.php_pools.length ? `<span class="muted small">${esc(cov.php_pools.join(', '))}</span>` : '')}</td></tr>
+          <tr><td>File Scanner</td><td>${badge(cov.file_scanner, en.webroots && en.webroots.length ? `<span class="muted small">${esc(en.webroots.join(', '))}</span>` : '')}</td></tr>
+          <tr><td>Inline Proxy WAF</td><td>${badge(cov.inline_proxy, proxyExtraHtml)}</td></tr>
         </tbody>
       </table>
     `;
@@ -550,15 +558,26 @@ window.openAgentDetail = async (id) => {
           <input id="edit-ag-paths" value="${esc((a.watch_paths || []).join(', '))}" />
         </div>
       </div>
-      <div id="edit-ag-proxy-fields" class="grid-2-tight ${a.mode === 'proxy' ? '' : 'hidden'}">
-        <div class="field-group">
-          <label>Listen Port (proxy mode)</label>
-          <input id="edit-ag-listen" value="${esc(a.listen_addr || '')}" placeholder="e.g. :8088" />
+      <div id="edit-ag-proxy-fields" class="${a.mode === 'proxy' ? '' : 'hidden'}">
+        <div class="grid-2-tight">
+          <div class="field-group">
+            <label>WAF Listen Port (blank = auto)</label>
+            <input id="edit-ag-listen" value="${esc(!a.listen_addr || a.listen_addr === 'auto' ? '' : a.listen_addr)}" placeholder="auto (auto-pick free port)" />
+          </div>
+          <div class="field-group">
+            <label>Upstream App URL</label>
+            <input id="edit-ag-upstream" value="${esc(a.upstream_url || '')}" placeholder="e.g. http://127.0.0.1:8080" />
+          </div>
         </div>
-        <div class="field-group">
-          <label>Upstream URL (proxy mode)</label>
-          <input id="edit-ag-upstream" value="${esc(a.upstream_url || '')}" placeholder="e.g. http://127.0.0.1:8082" />
-        </div>
+        ${(() => {
+          const ownPort = ((en && en.coverage && en.coverage.proxy_listen) || '').replace(/^:/, '');
+          const ports = ((en && en.open_ports) || [])
+            .map((p) => String(p.port || ''))
+            .filter((p) => p && p !== ownPort)
+            .slice(0, 8);
+          if (!ports.length) return '';
+          return `<div class="btn-row" style="margin-top:6px;flex-wrap:wrap"><span class="muted small">Detected local ports:</span>${ports.map((p) => `<button type="button" class="btn btn-ghost small" style="padding:2px 8px;font-size:11px" onclick="$('edit-ag-upstream').value='http://127.0.0.1:${esc(p)}'">Use :${esc(p)}</button>`).join('')}</div>`;
+        })()}
       </div>
       <div class="btn-row">
         <button class="btn btn-primary small" data-tip="Apply mode and path changes to agent" onclick="saveAgentConfig('${esc(a.id)}')">${ICONS.check}<span>Save Changes</span></button>
@@ -590,6 +609,7 @@ window.openAgentDetail = async (id) => {
 
 function normalizeListenPort(raw) {
   const s = (raw || '').trim();
+  if (!s || s.toLowerCase() === 'auto') return 'auto';
   if (/^\d+$/.test(s)) return ':' + s;
   return s;
 }
@@ -599,8 +619,8 @@ window.saveAgentConfig = async (id) => {
     const mode = $('edit-ag-mode').value;
     const listen = normalizeListenPort($('edit-ag-listen').value);
     const upstream = $('edit-ag-upstream').value.trim();
-    if (mode === 'proxy' && (!listen || !upstream)) {
-      toast('Missing Proxy Config', 'Enter both Listen Port (e.g. :8088) and Upstream URL.', 'medium');
+    if (mode === 'proxy' && !upstream) {
+      toast('Missing Upstream URL', 'Enter the Upstream App URL (e.g. http://127.0.0.1:8080).', 'medium');
       return;
     }
     const paths = $('edit-ag-paths').value.split(',').map((s) => s.trim()).filter(Boolean);
@@ -649,8 +669,8 @@ $('btn-submit-agent').onclick = async () => {
     toast('Missing Name', 'Application / Domain Name is required.', 'medium');
     return;
   }
-  if (mode === 'proxy' && (!listen || !upstream)) {
-    toast('Missing Proxy Config', 'Enter both WAF Listen Port (e.g. :8088) and Upstream App URL.', 'medium');
+  if (mode === 'proxy' && !upstream) {
+    toast('Missing Upstream URL', 'Enter the Upstream App URL (e.g. http://127.0.0.1:8080).', 'medium');
     return;
   }
   const paths = $('ag-paths').value.split(',').map((s) => s.trim()).filter(Boolean);

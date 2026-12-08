@@ -395,6 +395,9 @@ func (s *Server) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, ag
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	if hb.Coverage != nil {
+		_ = s.store.UpdateEnumerationCoverage(ag.ID, *hb.Coverage)
+	}
 	if wasOffline {
 		s.emitNotification(shared.NotificationEvent{
 			Type:      "agent_status",

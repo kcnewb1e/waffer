@@ -27,9 +27,12 @@ type CoverageStatus struct {
 	LogPaths    []string `json:"log_paths,omitempty"`
 	PHPSensor   bool     `json:"php_sensor"`
 	PHPPools    []string `json:"php_pools,omitempty"`
-	FileScanner bool     `json:"file_scanner"`
-	InlineProxy bool     `json:"inline_proxy"`
-	FirewallBan bool     `json:"firewall_ban"`
+	FileScanner   bool     `json:"file_scanner"`
+	InlineProxy   bool     `json:"inline_proxy"`
+	ProxyListen   string   `json:"proxy_listen,omitempty"`
+	ProxyUpstream string   `json:"proxy_upstream,omitempty"`
+	ProxyNote     string   `json:"proxy_note,omitempty"`
+	FirewallBan   bool     `json:"firewall_ban"`
 }
 
 // AgentRegistration is returned by Master when creating an agent.
@@ -63,8 +66,9 @@ type HeartbeatRequest struct {
 	IPAddress  string  `json:"ip_address"`
 	Version    string  `json:"version"`
 	CPUPercent float64 `json:"cpu_percent"`
-	MemoryMB   float64 `json:"memory_mb"`
-	RulesHash  string  `json:"rules_hash"`
+	MemoryMB   float64         `json:"memory_mb"`
+	RulesHash  string          `json:"rules_hash"`
+	Coverage   *CoverageStatus `json:"coverage,omitempty"`
 }
 
 // AllowlistConfig holds trusted CIDRs and path prefixes evaluated before WAF rules.

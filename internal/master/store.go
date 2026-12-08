@@ -490,8 +490,8 @@ type CreatedAgentBundle struct {
 
 func normalizeListenAddr(raw string) string {
 	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
+	if s == "" || strings.EqualFold(s, "auto") {
+		return "auto"
 	}
 	allDigits := true
 	for _, ch := range s {
@@ -513,10 +513,14 @@ func (s *Store) CreateAgent(p CreateAgentParams) (*CreatedAgentBundle, error) {
 	if p.Mode == "" {
 		p.Mode = "auto"
 	}
-	p.ListenAddr = normalizeListenAddr(p.ListenAddr)
+	if p.Mode == "proxy" {
+		p.ListenAddr = normalizeListenAddr(p.ListenAddr)
+	} else {
+		p.ListenAddr = strings.TrimSpace(p.ListenAddr)
+	}
 	p.UpstreamURL = strings.TrimSpace(p.UpstreamURL)
-	if p.Mode == "proxy" && (p.ListenAddr == "" || p.UpstreamURL == "") {
-		return nil, errors.New("listen_addr and upstream_url are required in proxy mode")
+	if p.Mode == "proxy" && p.UpstreamURL == "" {
+		return nil, errors.New("upstream_url is required in proxy mode")
 	}
 	if len(p.WatchPaths) == 0 {
 		p.WatchPaths = []string{"/var/www"}
@@ -621,14 +625,37 @@ func (s *Store) DeleteAgent(id string) error {
 }
 
 func (s *Store) UpdateAgentConfig(id, mode, listenAddr, upstreamURL string, watchPaths []string) error {
-	listenAddr = normalizeListenAddr(listenAddr)
+	if mode == "proxy" {
+		listenAddr = normalizeListenAddr(listenAddr)
+	} else {
+		listenAddr = strings.TrimSpace(listenAddr)
+	}
 	upstreamURL = strings.TrimSpace(upstreamURL)
-	if mode == "proxy" && (listenAddr == "" || upstreamURL == "") {
-		return errors.New("listen_addr and upstream_url are required in proxy mode")
+	if mode == "proxy" && upstreamURL == "" {
+		return errors.New("upstream_url is required in proxy mode")
 	}
 	wpJSON, _ := json.Marshal(watchPaths)
 	_, err := s.db.Exec(`UPDATE agents SET mode=?, listen_addr=?, upstream_url=?, watch_paths=? WHERE id=?`,
 		mode, listenAddr, upstreamURL, string(wpJSON), id)
+	return err
+}
+
+func (s *Store) UpdateEnumerationCoverage(agentID string, cov shared.CoverageStatus) error {
+	var raw string
+	err := s.db.QueryRow(`SELECT report_json FROM enumerations WHERE agent_id = ?`, agentID).Scan(&raw)
+	var rep shared.EnumerationReport
+	if err == nil {
+		_ = json.Unmarshal([]byte(raw), &rep)
+	}
+	rep.AgentID = agentID
+	rep.Coverage = cov
+	b, _ := json.Marshal(rep)
+	now := time.Now().UTC()
+	_, err = s.db.Exec(`
+		INSERT INTO enumerations(agent_id, report_json, updated_at) VALUES(?, ?, ?)
+		ON CONFLICT(agent_id) DO UPDATE SET report_json=excluded.report_json, updated_at=excluded.updated_at`,
+		agentID, string(b), now,
+	)
 	return err
 }
 

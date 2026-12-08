@@ -187,7 +187,10 @@ func (s *SensorServer) Start(stopCh <-chan struct{}) error {
 	if err != nil {
 		ln, err = net.Listen("tcp", "127.0.0.1:19876")
 		if err != nil {
-			return err
+			ln, err = net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				return err
+			}
 		}
 		s.endpoint = ln.Addr().String()
 	}

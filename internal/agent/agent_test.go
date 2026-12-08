@@ -579,3 +579,55 @@ func TestBehavioralAgenticReconAndUARotation(t *testing.T) {
 		t.Fatalf("expected behavior_404_probe_storm, got events=%+v", events)
 	}
 }
+
+func TestBindProxyListenerAutoAndCollisionFallback(t *testing.T) {
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to open occupied listener: %v", err)
+	}
+	defer occupied.Close()
+
+	_, occupiedPort, err := net.SplitHostPort(occupied.Addr().String())
+	if err != nil {
+		t.Fatalf("SplitHostPort error: %v", err)
+	}
+
+	ln, bound, note := bindProxyListener("127.0.0.1:" + occupiedPort)
+	if ln == nil {
+		t.Fatalf("expected fallback listener when port busy, note=%s", note)
+	}
+	_ = ln.Close()
+	if bound == ":"+occupiedPort {
+		t.Fatalf("expected fallback port different from occupied :%s", occupiedPort)
+	}
+	if !strings.Contains(note, "already in use") {
+		t.Fatalf("expected collision note, got %q", note)
+	}
+
+	autoLn, autoBound, autoNote := bindProxyListener("auto")
+	if autoLn == nil {
+		t.Fatalf("expected auto listener, note=%s", autoNote)
+	}
+	_ = autoLn.Close()
+	if !strings.HasPrefix(autoBound, ":") {
+		t.Fatalf("expected :port from auto bind, got %q", autoBound)
+	}
+}
+
+func TestSensorServerFallbackWhenDefaultPortBusy(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:19876")
+	if err == nil {
+		defer busy.Close()
+	}
+
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+
+	srv := NewSensorServer("", nil)
+	if err := srv.Start(stopCh); err != nil {
+		t.Fatalf("expected sensor fallback bind to succeed, got %v", err)
+	}
+	if srv.Endpoint() == "" {
+		t.Fatalf("expected non-empty sensor endpoint")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -11,8 +12,10 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/waffer/waffer/internal/shared"
@@ -92,14 +95,13 @@ func NewRunner(cfg shared.AgentConfig) (*Runner, error) {
 		}, nil)
 	})
 
-	// Inline Reverse Proxy (for explicit proxy mode or non-PHP apps with ListenAddr+UpstreamURL)
-	if cfg.Mode == "proxy" && cfg.UpstreamURL != "" && cfg.ListenAddr != "" {
+	// Inline Reverse Proxy (for explicit proxy mode or non-PHP apps with UpstreamURL)
+	if cfg.Mode == "proxy" && cfg.UpstreamURL != "" {
 		pw, err := NewProxyWAFWithInspector(r.inspector, cfg.UpstreamURL)
 		if err != nil {
 			return nil, fmt.Errorf("init proxy waf: %w", err)
 		}
 		r.proxy = pw
-		r.coverage.InlineProxy = true
 	}
 
 	// Zero-Config PHP Runtime Sensor (inspects POST body, file uploads, and response leaks/XSS)
@@ -120,27 +122,105 @@ func NewRunner(cfg shared.AgentConfig) (*Runner, error) {
 	return r, nil
 }
 
-func (r *Runner) reconcileProxy(mode, listenAddr, upstreamURL string) {
-	if mode != "proxy" || listenAddr == "" || upstreamURL == "" {
+func formatBoundListenAddr(addr string) string {
+	if _, port, err := net.SplitHostPort(addr); err == nil && port != "" {
+		return ":" + port
+	}
+	return addr
+}
+
+func isAddrInUse(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, syscall.EADDRINUSE) || strings.Contains(strings.ToLower(err.Error()), "address already in use")
+}
+
+func bindProxyListener(requested string) (net.Listener, string, string) {
+	req := strings.TrimSpace(requested)
+	autoRequested := req == "" || strings.EqualFold(req, "auto")
+
+	tryRange := func() (net.Listener, string) {
+		for port := 8880; port <= 8980; port++ {
+			addr := ":" + strconv.Itoa(port)
+			if ln, err := net.Listen("tcp", addr); err == nil {
+				return ln, addr
+			}
+		}
+		if ln, err := net.Listen("tcp", "127.0.0.1:0"); err == nil {
+			return ln, formatBoundListenAddr(ln.Addr().String())
+		}
+		return nil, ""
+	}
+
+	if autoRequested {
+		if ln, addr := tryRange(); ln != nil {
+			return ln, addr, ""
+		}
+		return nil, "", "failed to allocate free local proxy port"
+	}
+
+	// Normalize pure digits like "8088" to ":8088"
+	allDigits := true
+	for _, ch := range req {
+		if ch < '0' || ch > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		req = ":" + req
+	}
+
+	ln, err := net.Listen("tcp", req)
+	if err == nil {
+		return ln, formatBoundListenAddr(ln.Addr().String()), ""
+	}
+	if isAddrInUse(err) {
+		if fallbackLn, fallbackAddr := tryRange(); fallbackLn != nil {
+			return fallbackLn, fallbackAddr, fmt.Sprintf("port %s already in use, auto-switched to %s", req, fallbackAddr)
+		}
+	}
+	return nil, "", fmt.Sprintf("bind %s failed: %v", req, err)
+}
+
+func (r *Runner) coverageSnapshot() shared.CoverageStatus {
+	r.proxyMu.Lock()
+	cov := r.coverage
+	r.proxyMu.Unlock()
+	return cov
+}
+
+func (r *Runner) reconcileProxy(mode, listenAddr, upstreamURL string) bool {
+	reqListen := strings.TrimSpace(listenAddr)
+	if reqListen == "" {
+		reqListen = "auto"
+	}
+	upstreamURL = strings.TrimSpace(upstreamURL)
+	if mode != "proxy" || upstreamURL == "" {
 		r.proxyMu.Lock()
 		oldSrv := r.proxySrv
+		wasActive := r.coverage.InlineProxy || r.proxyKey != "" || r.coverage.ProxyNote != ""
 		r.proxySrv = nil
 		r.proxy = nil
 		r.proxyKey = ""
 		r.coverage.InlineProxy = false
+		r.coverage.ProxyListen = ""
+		r.coverage.ProxyUpstream = ""
+		r.coverage.ProxyNote = ""
 		r.proxyMu.Unlock()
 		if oldSrv != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = oldSrv.Shutdown(ctx)
 			cancel()
 		}
-		return
+		return wasActive
 	}
-	key := mode + "|" + listenAddr + "|" + upstreamURL
+	key := mode + "|" + reqListen + "|" + upstreamURL
 	r.proxyMu.Lock()
 	if r.proxyKey == key && r.proxySrv != nil {
 		r.proxyMu.Unlock()
-		return
+		return false
 	}
 	oldSrv := r.proxySrv
 	r.proxyMu.Unlock()
@@ -153,11 +233,29 @@ func (r *Runner) reconcileProxy(mode, listenAddr, upstreamURL string) {
 
 	pw, err := NewProxyWAFWithInspector(r.inspector, upstreamURL)
 	if err != nil {
+		r.proxyMu.Lock()
+		r.coverage.InlineProxy = false
+		r.coverage.ProxyListen = ""
+		r.coverage.ProxyUpstream = upstreamURL
+		r.coverage.ProxyNote = fmt.Sprintf("invalid upstream URL: %v", err)
+		r.proxyMu.Unlock()
 		log.Printf("[agent] init proxy waf failed (%s): %v", upstreamURL, err)
-		return
+		return true
 	}
+
+	ln, boundListen, note := bindProxyListener(reqListen)
+	if ln == nil {
+		r.proxyMu.Lock()
+		r.coverage.InlineProxy = false
+		r.coverage.ProxyListen = ""
+		r.coverage.ProxyUpstream = upstreamURL
+		r.coverage.ProxyNote = note
+		r.proxyMu.Unlock()
+		log.Printf("[agent] proxy bind failed (%s): %s", reqListen, note)
+		return true
+	}
+
 	srv := &http.Server{
-		Addr:              listenAddr,
 		Handler:           pw,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -166,14 +264,28 @@ func (r *Runner) reconcileProxy(mode, listenAddr, upstreamURL string) {
 	r.proxySrv = srv
 	r.proxyKey = key
 	r.coverage.InlineProxy = true
+	r.coverage.ProxyListen = boundListen
+	r.coverage.ProxyUpstream = upstreamURL
+	r.coverage.ProxyNote = note
 	r.proxyMu.Unlock()
 
 	go func() {
-		log.Printf("[agent] WAF Proxy listening on %s -> %s (mode: %s)", listenAddr, upstreamURL, mode)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if note != "" {
+			log.Printf("[agent] WAF Proxy listening on %s -> %s (mode: %s; %s)", boundListen, upstreamURL, mode, note)
+		} else {
+			log.Printf("[agent] WAF Proxy listening on %s -> %s (mode: %s)", boundListen, upstreamURL, mode)
+		}
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Printf("[agent] proxy server error: %v", err)
+			r.proxyMu.Lock()
+			r.coverage.InlineProxy = false
+			r.coverage.ProxyNote = err.Error()
+			r.proxySrv = nil
+			r.proxyKey = ""
+			r.proxyMu.Unlock()
 		}
 	}()
+	return true
 }
 
 func (r *Runner) Start(stopCh <-chan struct{}) {
@@ -253,12 +365,12 @@ func (r *Runner) Start(stopCh <-chan struct{}) {
 	}
 }
 
-func (r *Runner) doHeartbeat() (forceScan bool) {
+func (r *Runner) buildHeartbeatPayload() shared.HeartbeatRequest {
 	host, _ := os.Hostname()
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
-
-	req := shared.HeartbeatRequest{
+	cov := r.coverageSnapshot()
+	return shared.HeartbeatRequest{
 		AgentID:   r.cfg.AgentID,
 		OS:        runtime.GOOS,
 		Arch:      runtime.GOARCH,
@@ -267,7 +379,12 @@ func (r *Runner) doHeartbeat() (forceScan bool) {
 		Version:   AgentVersion,
 		MemoryMB:  float64(ms.Alloc) / (1024 * 1024),
 		RulesHash: r.engine.Hash(),
+		Coverage:  &cov,
 	}
+}
+
+func (r *Runner) doHeartbeat() (forceScan bool) {
+	req := r.buildHeartbeatPayload()
 	var resp shared.HeartbeatResponse
 	if err := r.postJSON("/api/agent/heartbeat", req, &resp); err != nil {
 		return false
@@ -280,10 +397,14 @@ func (r *Runner) doHeartbeat() (forceScan bool) {
 		log.Printf("[agent] synced %d WAF rules (hash: %s)", len(resp.Rules), resp.RulesHash)
 	}
 	if resp.AgentMode != "" {
+		r.proxyMu.Lock()
+		r.coverage.FirewallBan = r.cfg.EnableFirewallBan && resp.AgentMode != "monitor"
+		r.proxyMu.Unlock()
 		r.inspector.SetMode(resp.AgentMode)
 		r.firewall.SetEnabled(r.cfg.EnableFirewallBan && resp.AgentMode != "monitor")
-		r.coverage.FirewallBan = r.cfg.EnableFirewallBan && resp.AgentMode != "monitor"
-		r.reconcileProxy(resp.AgentMode, resp.ListenAddr, resp.UpstreamURL)
+		if r.reconcileProxy(resp.AgentMode, resp.ListenAddr, resp.UpstreamURL) {
+			_ = r.postJSON("/api/agent/heartbeat", r.buildHeartbeatPayload(), nil)
+		}
 	}
 	if len(resp.WatchPaths) > 0 {
 		// Merge explicit watch paths with auto-discovered valid paths
@@ -316,7 +437,7 @@ func (r *Runner) runFullScan() {
 	r.endpointsMu.Unlock()
 
 	rep, findings := r.scanner.EnumerateAndScan(r.cfg.AgentID, r.cfg.WatchPaths, eps)
-	rep.Coverage = r.coverage
+	rep.Coverage = r.coverageSnapshot()
 	_ = r.postJSON("/api/agent/enumeration", rep, nil)
 	if len(findings) > 0 {
 		_ = r.postJSON("/api/agent/findings", findings, nil)
