@@ -162,4 +162,27 @@ func TestWAFSelfHardeningEndToEnd(t *testing.T) {
 	if atomic.LoadInt32(&blockedCount) < 1 {
 		t.Fatalf("expected blockedCount >= 1, got %d", blockedCount)
 	}
+
+	// Verify XSS closing tag vector like </script>alert(1)</script> matches updated XSS regex
+	engine.AddRuleImmediate(shared.WAFRule{
+		ID:          "rule_builtin_xss",
+		AgentID:     "*",
+		Name:        "XSS Script & Event Injection",
+		Category:    "xss",
+		Severity:    "medium",
+		Source:      "builtin",
+		TargetField: "any",
+		Pattern:     `(?i)(<\s*/?\s*script\b|javascript\s*:|on(error|load|mouseover|focus|click|toggle|animationstart)\s*=|<\s*/?\s*(iframe|svg|object|embed)\b[^>]*>)`,
+		IsRegex:     true,
+		Action:      "block",
+		Enabled:     true,
+	})
+	resp3, err := http.Get(wafSrv.URL + "/?s=%3C%2Fscript%3Ealert%281%29%3C%2Fscript%3E")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp3.Body.Close()
+	if resp3.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected closing-script XSS payload to be blocked (403), got %d", resp3.StatusCode)
+	}
 }

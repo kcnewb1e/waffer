@@ -184,14 +184,6 @@ CREATE TABLE IF NOT EXISTS finding_ai_cache (
 }
 
 func (s *Store) seedBuiltinRules() error {
-	var count int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM waf_rules WHERE source = 'builtin'`).Scan(&count); err != nil {
-		return err
-	}
-	if count > 0 {
-		return nil
-	}
-
 	now := time.Now().UTC()
 	builtins := []shared.WAFRule{
 		{
@@ -203,7 +195,7 @@ func (s *Store) seedBuiltinRules() error {
 		{
 			ID: "rule_builtin_xss", AgentID: "*", Name: "XSS Script & Event Injection",
 			Category: "xss", Severity: "medium", Source: "builtin", TargetField: "any",
-			Pattern: `(?i)(<\s*script\b|javascript\s*:|on(error|load|mouseover|focus|click)\s*=|<\s*iframe\b[^>]*src\s*=)`,
+			Pattern: `(?i)(<\s*/?\s*script\b|javascript\s*:|on(error|load|mouseover|focus|click|toggle|animationstart)\s*=|<\s*/?\s*(iframe|svg|object|embed)\b[^>]*>)`,
 			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects reflected/stored XSS vectors", CreatedAt: now,
 		},
 		{
@@ -233,8 +225,16 @@ func (s *Store) seedBuiltinRules() error {
 	}
 
 	for _, r := range builtins {
-		if err := s.UpsertRule(r); err != nil {
-			return err
+		var exists int
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM waf_rules WHERE id = ?`, r.ID).Scan(&exists)
+		if exists == 0 {
+			if err := s.UpsertRule(r); err != nil {
+				return err
+			}
+		} else {
+			// Refresh builtin regex pattern safely while preserving user's enabled/hit_count state
+			_, _ = s.db.Exec(`UPDATE waf_rules SET pattern = ?, name = ?, reason = ? WHERE id = ? AND source = 'builtin'`,
+				r.Pattern, r.Name, r.Reason, r.ID)
 		}
 	}
 	return nil

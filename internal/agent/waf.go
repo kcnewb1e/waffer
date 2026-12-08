@@ -146,7 +146,7 @@ type ProxyWAF struct {
 }
 
 var rxResponseLeak = regexp.MustCompile(`(?i)(error in your SQL syntax|SQL syntax.*MySQL|Warning.*mysql_|pg_query\(\)|SQLiteException|ORA-\d{5}|DB_PASSWORD=|AWS_SECRET_ACCESS_KEY|root:x:0:0:|Fatal error:.*Uncaught|Traceback \(most recent call last\))`)
-var rxSuspiciousInput = regexp.MustCompile(`(?i)('|"\s*or\s|\.\./|<script|\$\{|\{\{|;\s*(id|cat|whoami|curl|wget)|eval\s*\(|<\?php)`)
+var rxSuspiciousInput = regexp.MustCompile(`(?i)('|"\s*or\s|\.\./|<\s*/?\s*script|\$\{|\{\{|;\s*(id|cat|whoami|curl|wget)|eval\s*\(|<\?php)`)
 
 func NewProxyWAF(agentID, mode, upstreamRaw string, engine *RuleEngine, onTraffic func(shared.TrafficEvent), onIncident func(shared.BypassIncident), onEndpoint func(string, string)) (*ProxyWAF, error) {
 	u, err := url.Parse(upstreamRaw)
