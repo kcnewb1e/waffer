@@ -177,9 +177,15 @@ func (p *ProxyWAF) SetMode(m string) {
 func (p *ProxyWAF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var bodyBytes []byte
 	if r.Body != nil {
-		bodyBytes, _ = io.ReadAll(io.LimitReader(r.Body, 512*1024))
-		_ = r.Body.Close()
-		r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+		origBody := r.Body
+		bodyBytes, _ = io.ReadAll(io.LimitReader(origBody, 512*1024))
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{
+			Reader: io.MultiReader(bytes.NewReader(bodyBytes), origBody),
+			Closer: origBody,
+		}
 	}
 	bodyStr := string(bodyBytes)
 	rawQuery, _ := url.QueryUnescape(r.URL.RawQuery)
