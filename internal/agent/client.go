@@ -30,8 +30,8 @@ type Runner struct {
 	sensorSrv  *SensorServer
 	logWatcher *LogWatcher
 
-	sensorHash string
-	coverage   shared.CoverageStatus
+	sensorHashes map[string]string
+	coverage     shared.CoverageStatus
 
 	mu          sync.Mutex
 	trafficBuf  []shared.TrafficEvent
@@ -132,20 +132,14 @@ func (r *Runner) Start(stopCh <-chan struct{}) {
 			log.Printf("[sensor] IPC listen warning: %v", err)
 		} else {
 			log.Printf("[sensor] IPC listening on %s", r.sensorSrv.Endpoint())
-			hash, activated, err := ProvisionPHPSensor(r.sensorSrv.Endpoint(), r.cfg.WatchPaths)
+			deployed, activated, err := ProvisionPHPSensor(r.sensorSrv.Endpoint(), r.cfg.WatchPaths)
 			if err != nil {
 				log.Printf("[sensor] PHP provision warning: %v", err)
-			} else if hash != "" {
-				r.sensorHash = hash
-				// Mark PHPSensor active if any webroot has PHP
-				for _, wp := range r.cfg.WatchPaths {
-					if looksLikePHPWebroot(wp) {
-						r.coverage.PHPSensor = true
-						break
-					}
-				}
+			} else if len(deployed) > 0 {
+				r.sensorHashes = deployed
+				r.coverage.PHPSensor = true
 				if activated {
-					log.Printf("[sensor] PHP runtime sensor activated across detected PHP webroots")
+					log.Printf("[sensor] PHP runtime sensor activated (%d script path(s))", len(deployed))
 				}
 			}
 		}
@@ -195,8 +189,8 @@ func (r *Runner) Start(stopCh <-chan struct{}) {
 		case <-scanTicker.C:
 			go r.runFullScan()
 		case <-integrityTicker.C:
-			if r.coverage.PHPSensor && r.sensorSrv != nil && r.sensorHash != "" {
-				if f := VerifyPHPSensorIntegrity(r.cfg.AgentID, r.sensorSrv.Endpoint(), r.sensorHash); f != nil {
+			if r.coverage.PHPSensor && r.sensorSrv != nil && len(r.sensorHashes) > 0 {
+				if f := VerifyPHPSensorIntegrity(r.cfg.AgentID, r.sensorSrv.Endpoint(), r.sensorHashes); f != nil {
 					log.Printf("[sensor] tamper detected on %s! Restored.", f.FilePath)
 					_ = r.postJSON("/api/agent/findings", []shared.Finding{*f}, nil)
 				}

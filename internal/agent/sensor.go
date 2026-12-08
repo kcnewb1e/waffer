@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -46,8 +47,14 @@ type SensorServer struct {
 	ln        net.Listener
 }
 
+var rxOpenBasedir = regexp.MustCompile(`(?im)^\s*(?:php_admin_value\[open_basedir\]|open_basedir)\s*=\s*([^\r\n;]+)`)
+
 func DefaultSensorEndpoint() string {
 	if runtime.GOOS == "windows" {
+		return "127.0.0.1:19876"
+	}
+	if len(detectOpenBasedirLists()) > 0 {
+		// Loopback TCP is immune to PHP open_basedir filesystem restrictions
 		return "127.0.0.1:19876"
 	}
 	return "/run/waffer/sensor.sock"
@@ -66,6 +73,84 @@ func SensorScriptPath() string {
 
 func SensorChainMapPath() string {
 	return filepath.Join(filepath.Dir(SensorScriptPath()), "chain-map.php")
+}
+
+// detectOpenBasedirLists reads configured open_basedir directories from PHP / PHP-FPM configs.
+func detectOpenBasedirLists() [][]string {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	var globs = []string{
+		"/etc/php-fpm.d/*.conf",
+		"/etc/php/*/fpm/pool.d/*.conf",
+		"/etc/php.ini",
+		"/etc/php/*/fpm/php.ini",
+	}
+	var all [][]string
+	for _, g := range globs {
+		files, _ := filepath.Glob(g)
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				continue
+			}
+			for _, m := range rxOpenBasedir.FindAllStringSubmatch(string(b), -1) {
+				raw := strings.TrimSpace(strings.Trim(m[1], `"' `))
+				if raw == "" || strings.EqualFold(raw, "none") {
+					continue
+				}
+				var dirs []string
+				for _, d := range strings.Split(raw, ":") {
+					d = filepath.Clean(strings.TrimSpace(d))
+					if d != "" && d != "." {
+						dirs = append(dirs, d)
+					}
+				}
+				if len(dirs) > 0 {
+					all = append(all, dirs)
+				}
+			}
+		}
+	}
+	return all
+}
+
+func isPathAllowedByAllBasedirs(candidate string, lists [][]string) bool {
+	if len(lists) == 0 {
+		return true
+	}
+	cleanCand := filepath.Clean(candidate)
+	for _, dirs := range lists {
+		allowed := false
+		for _, d := range dirs {
+			cleanDir := filepath.Clean(d)
+			if cleanCand == cleanDir || strings.HasPrefix(cleanCand, cleanDir+string(filepath.Separator)) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return false
+		}
+	}
+	return true
+}
+
+func chooseSensorScriptPath(webroot string, basedirLists [][]string) string {
+	defPath := SensorScriptPath()
+	if runtime.GOOS == "windows" || len(basedirLists) == 0 {
+		return defPath
+	}
+	if isPathAllowedByAllBasedirs(defPath, basedirLists) {
+		return defPath
+	}
+	// Check standard shared PHP directory often included in AlmaLinux/RHEL open_basedir
+	usrSharePHP := "/usr/share/php/waffer-sensor.php"
+	if info, err := os.Stat("/usr/share/php"); err == nil && info.IsDir() && isPathAllowedByAllBasedirs(usrSharePHP, basedirLists) {
+		return usrSharePHP
+	}
+	// Fallback inside webroot (root-owned, direct HTTP access returns 404)
+	return filepath.Join(webroot, ".waffer-sensor.php")
 }
 
 func NewSensorServer(endpoint string, ins *Inspector) *SensorServer {
@@ -92,11 +177,10 @@ func (s *SensorServer) Start(stopCh <-chan struct{}) error {
 		_ = os.Remove(s.endpoint)
 		ln, err = net.Listen("unix", s.endpoint)
 		if err == nil {
-			_ = os.Chmod(s.endpoint, 0666) // allow php-fpm/www-data/nginx worker access
+			_ = os.Chmod(s.endpoint, 0666)
 		}
 	}
 	if err != nil {
-		// Fallback to loopback TCP if unix socket creation failed
 		ln, err = net.Listen("tcp", "127.0.0.1:19876")
 		if err != nil {
 			return err
@@ -211,36 +295,39 @@ func splitURI(rawURI string) (string, string) {
 	return path, rawQ
 }
 
-// ProvisionPHPSensor installs waffer-sensor.php and configures .user.ini across PHP webroots.
-// Returns expected SHA-256 hash of sensor script and whether any .user.ini was newly activated.
-func ProvisionPHPSensor(endpoint string, webroots []string) (sensorHash string, installed bool, err error) {
-	scriptPath := SensorScriptPath()
-	chainPath := SensorChainMapPath()
-	if err := os.MkdirAll(filepath.Dir(scriptPath), 0755); err != nil {
-		return "", false, err
-	}
-
-	phpCode := buildPHPSensorScript(endpoint, chainPath)
-	sum := sha256.Sum256([]byte(phpCode))
-	sensorHash = hex.EncodeToString(sum[:])
-
-	if err := os.WriteFile(scriptPath, []byte(phpCode), 0644); err != nil {
-		return "", false, err
-	}
-
+// ProvisionPHPSensor installs waffer-sensor.php respecting open_basedir and configures .user.ini across PHP webroots.
+// Returns deployed script paths mapped to expected SHA-256 hashes.
+func ProvisionPHPSensor(endpoint string, webroots []string) (deployed map[string]string, newlyActivated bool, err error) {
+	basedirLists := detectOpenBasedirLists()
+	deployed = map[string]string{}
 	chainMap := map[string]string{}
-	newlyActivated := false
 
 	for _, root := range webroots {
 		if !looksLikePHPWebroot(root) {
 			continue
 		}
+		scriptPath := chooseSensorScriptPath(root, basedirLists)
+		chainPath := filepath.Join(filepath.Dir(scriptPath), "waffer-chain-map.php")
+
+		if err := os.MkdirAll(filepath.Dir(scriptPath), 0755); err != nil {
+			return deployed, newlyActivated, err
+		}
+
+		phpCode := buildPHPSensorScript(endpoint, chainPath)
+		sum := sha256.Sum256([]byte(phpCode))
+		deployed[scriptPath] = hex.EncodeToString(sum[:])
+
+		if err := os.WriteFile(scriptPath, []byte(phpCode), 0644); err != nil {
+			return deployed, newlyActivated, err
+		}
+
 		iniPath := filepath.Join(root, ".user.ini")
 		existingBytes, readErr := os.ReadFile(iniPath)
 		existing := string(existingBytes)
 
 		targetLine := fmt.Sprintf(`auto_prepend_file = "%s"`, scriptPath)
-		if readErr == nil && strings.Contains(existing, scriptPath) {
+		if readErr == nil && strings.Contains(existing, targetLine) {
+			writeChainMapPHP(chainPath, chainMap)
 			continue
 		}
 
@@ -249,10 +336,9 @@ func ProvisionPHPSensor(endpoint string, webroots []string) (sensorHash string, 
 			for _, line := range strings.Split(existing, "\n") {
 				trimmed := strings.TrimSpace(line)
 				if strings.HasPrefix(strings.ToLower(trimmed), "auto_prepend_file") {
-					// Preserve previous auto_prepend_file for chaining (e.g. Wordfence)
 					if parts := strings.SplitN(trimmed, "=", 2); len(parts) == 2 {
 						prev := strings.TrimSpace(strings.Trim(parts[1], `"' `))
-						if prev != "" && prev != scriptPath {
+						if prev != "" && !strings.Contains(prev, "waffer-sensor.php") {
 							chainMap[filepath.Clean(root)] = prev
 						}
 					}
@@ -267,78 +353,80 @@ func ProvisionPHPSensor(endpoint string, webroots []string) (sensorHash string, 
 		if err := os.WriteFile(iniPath, []byte(strings.Join(outLines, "\n")+"\n"), 0644); err == nil {
 			newlyActivated = true
 		}
+		writeChainMapPHP(chainPath, chainMap)
 	}
-
-	// Write chain map PHP file (empty array if no previous prepend existed)
-	writeChainMapPHP(chainPath, chainMap)
 
 	if newlyActivated && runtime.GOOS == "linux" {
 		reloadPHPFPM()
 	}
-	return sensorHash, newlyActivated, nil
+	return deployed, newlyActivated, nil
 }
 
-// VerifyPHPSensorIntegrity restores waffer-sensor.php if tampered and returns a finding when tampered.
-func VerifyPHPSensorIntegrity(agentID, endpoint, expectedHash string) *shared.Finding {
-	if expectedHash == "" {
-		return nil
-	}
-	scriptPath := SensorScriptPath()
-	b, err := os.ReadFile(scriptPath)
-	if err == nil {
-		sum := sha256.Sum256(b)
-		if hex.EncodeToString(sum[:]) == expectedHash {
-			return nil
+// VerifyPHPSensorIntegrity restores any tampered waffer-sensor.php file and returns a finding.
+func VerifyPHPSensorIntegrity(agentID, endpoint string, deployed map[string]string) *shared.Finding {
+	for scriptPath, expectedHash := range deployed {
+		if expectedHash == "" {
+			continue
+		}
+		b, err := os.ReadFile(scriptPath)
+		if err == nil {
+			sum := sha256.Sum256(b)
+			if hex.EncodeToString(sum[:]) == expectedHash {
+				continue
+			}
+		}
+		chainPath := filepath.Join(filepath.Dir(scriptPath), "waffer-chain-map.php")
+		phpCode := buildPHPSensorScript(endpoint, chainPath)
+		_ = os.WriteFile(scriptPath, []byte(phpCode), 0644)
+
+		return &shared.Finding{
+			AgentID:     agentID,
+			Category:    "backdoor",
+			Severity:    "critical",
+			FilePath:    scriptPath,
+			FileHash:    expectedHash[:16],
+			LineNumber:  1,
+			RuleMatched: "Waffer Sensor Tamper Detected & Restored",
+			Snippet:     "waffer-sensor.php was modified or removed and has been automatically restored.",
+			Status:      "open",
+			DetectedAt:  time.Now().UTC(),
 		}
 	}
-	// Restore clean sensor script immediately
-	phpCode := buildPHPSensorScript(endpoint, SensorChainMapPath())
-	_ = os.WriteFile(scriptPath, []byte(phpCode), 0644)
-
-	return &shared.Finding{
-		AgentID:     agentID,
-		Category:    "backdoor",
-		Severity:    "critical",
-		FilePath:    scriptPath,
-		FileHash:    expectedHash[:16],
-		LineNumber:  1,
-		RuleMatched: "Waffer Sensor Tamper Detected & Restored",
-		Snippet:     "waffer-sensor.php was modified or removed and has been automatically restored.",
-		Status:      "open",
-		DetectedAt:  time.Now().UTC(),
-	}
+	return nil
 }
 
 // UninstallPHPSensor cleanly removes Waffer .user.ini directives and sensor files.
 func UninstallPHPSensor(webroots []string) {
-	scriptPath := SensorScriptPath()
 	for _, root := range webroots {
 		iniPath := filepath.Join(root, ".user.ini")
 		b, err := os.ReadFile(iniPath)
-		if err != nil {
-			continue
-		}
-		var kept []string
-		changed := false
-		for _, line := range strings.Split(string(b), "\n") {
-			if strings.Contains(line, scriptPath) {
-				changed = true
-				continue
+		if err == nil {
+			var kept []string
+			changed := false
+			for _, line := range strings.Split(string(b), "\n") {
+				if strings.Contains(line, "waffer-sensor.php") {
+					changed = true
+					continue
+				}
+				if strings.TrimSpace(line) != "" {
+					kept = append(kept, line)
+				}
 			}
-			if strings.TrimSpace(line) != "" {
-				kept = append(kept, line)
+			if changed {
+				if len(kept) == 0 {
+					_ = os.Remove(iniPath)
+				} else {
+					_ = os.WriteFile(iniPath, []byte(strings.Join(kept, "\n")+"\n"), 0644)
+				}
 			}
 		}
-		if changed {
-			if len(kept) == 0 {
-				_ = os.Remove(iniPath)
-			} else {
-				_ = os.WriteFile(iniPath, []byte(strings.Join(kept, "\n")+"\n"), 0644)
-			}
-		}
+		_ = os.Remove(filepath.Join(root, ".waffer-sensor.php"))
+		_ = os.Remove(filepath.Join(root, "waffer-chain-map.php"))
 	}
-	_ = os.Remove(scriptPath)
+	_ = os.Remove(SensorScriptPath())
 	_ = os.Remove(SensorChainMapPath())
+	_ = os.Remove("/usr/share/php/waffer-sensor.php")
+	_ = os.Remove("/usr/share/php/waffer-chain-map.php")
 }
 
 func looksLikePHPWebroot(root string) bool {
@@ -354,7 +442,7 @@ func looksLikePHPWebroot(root string) bool {
 }
 
 func reloadPHPFPM() {
-	for _, svc := range []string{"php-fpm", "php8.3-fpm", "php8.2-fpm", "php8.1-fpm", "php8.0-fpm", "php7.4-fpm"} {
+	for _, svc := range []string{"php-fpm", "php8.3-fpm", "php8.2-fpm", "php8.1-fpm", "php8.0-fpm", "php7.4-fpm", "php82-php-fpm", "php83-php-fpm"} {
 		_ = exec.Command("systemctl", "reload", svc).Run()
 	}
 }
@@ -379,6 +467,10 @@ func buildPHPSensorScript(endpoint, chainPath string) string {
 
 	return fmt.Sprintf(`<?php
 // Waffer Runtime Sensor - Fail-Open (45ms timeout)
+if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === '.waffer-sensor.php') {
+    http_response_code(404);
+    exit;
+}
 if (PHP_SAPI === 'cli' || PHP_SAPI === 'phpdbg' || defined('WAFFER_SENSOR_ACTIVE')) {
     return;
 }
