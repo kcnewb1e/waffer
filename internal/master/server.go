@@ -89,6 +89,8 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("DELETE /api/agents/{id}", s.withAdminAuth(s.handleDeleteAgent))
 
 	mux.HandleFunc("GET /api/findings", s.withAdminAuth(s.handleListFindings))
+	mux.HandleFunc("POST /api/findings/bulk-status", s.withAdminAuth(s.handleBulkFindingStatus))
+	mux.HandleFunc("POST /api/findings/bulk-analyze", s.withAdminAuth(s.handleBulkAnalyzeFindings))
 	mux.HandleFunc("POST /api/findings/{id}/status", s.withAdminAuth(s.handleUpdateFindingStatus))
 	mux.HandleFunc("POST /api/findings/{id}/analyze", s.withAdminAuth(s.handleAnalyzeFinding))
 
@@ -739,6 +741,114 @@ func (s *Server) handleAnalyzeFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.store.UpdateFindingAI(id, analysis)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "analysis": analysis})
+}
+
+func (s *Server) handleBulkFindingStatus(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs    []string `json:"ids"`
+		Status string   `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.IDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pilih minimal 1 temuan"})
+		return
+	}
+	affected, err := s.store.BulkUpdateFindingStatus(body.IDs, body.Status)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "updated": affected})
+}
+
+func (s *Server) handleBulkAnalyzeFindings(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.IDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "pilih minimal 1 temuan"})
+		return
+	}
+	aiCfg, _ := s.store.GetAISettings()
+	if strings.TrimSpace(aiCfg.APIKey) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "API Key AI belum dikonfigurasi di Settings"})
+		return
+	}
+	if len(body.IDs) > 30 {
+		body.IDs = body.IDs[:30]
+	}
+
+	items, err := s.store.GetFindingsByIDs(body.IDs)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+
+	// Deduplicate identical (rule + snippet) to save AI tokens and respond fast
+	type sigGroup struct {
+		sample shared.Finding
+		ids    []string
+	}
+	groupsMap := map[string]*sigGroup{}
+	var groups []*sigGroup
+	for _, f := range items {
+		key := f.RuleMatched + "::" + f.Snippet
+		if g, ok := groupsMap[key]; ok {
+			g.ids = append(g.ids, f.ID)
+		} else {
+			g := &sigGroup{sample: f, ids: []string{f.ID}}
+			groupsMap[key] = g
+			groups = append(groups, g)
+		}
+	}
+
+	jobs := make(chan *sigGroup, len(groups))
+	for _, g := range groups {
+		jobs <- g
+	}
+	close(jobs)
+
+	var mu sync.Mutex
+	analyzed := 0
+	failed := 0
+	lastErr := ""
+
+	workers := 3
+	if len(groups) < workers {
+		workers = len(groups)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for g := range jobs {
+				analysis, err := s.ai.AnalyzeFinding(ctx, aiCfg, g.sample)
+				mu.Lock()
+				if err != nil {
+					failed += len(g.ids)
+					lastErr = err.Error()
+				} else {
+					for _, id := range g.ids {
+						_ = s.store.UpdateFindingAI(id, analysis)
+					}
+					analyzed += len(g.ids)
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"total":      len(items),
+		"analyzed":   analyzed,
+		"failed":     failed,
+		"last_error": lastErr,
+	})
 }
 
 func (s *Server) handleListTraffic(w http.ResponseWriter, r *http.Request) {

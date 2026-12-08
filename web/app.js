@@ -3,6 +3,8 @@ const state = {
   granularity: 'day',
   agentFilter: '',
   agents: [],
+  findings: [],
+  selectedFindings: new Set(),
   unreadNotifs: 0,
   sse: null,
 };
@@ -124,7 +126,7 @@ function switchView(view) {
   const titles = {
     overview: ['Overview', 'Ringkasan kesehatan agent, deteksi malware/judol, dan self-hardening real-time.'],
     agents: ['Agents & Installer', 'Kelola agent Linux/Windows beserta status enumerasi server & API.'],
-    findings: ['Temuan Malware & Judi Online', 'Daftar file berbahaya atau script terinfeksi dari seluruh server.'],
+    findings: ['Temuan Malware & Judi Online', 'Tinjau, pilih massal, cek AI, atau resolve file mencurigakan.'],
     traffic: ['Trafik Serangan WAF', 'Log percobaan serangan HTTP/API yang terdeteksi dan diblokir.'],
     hardening: ['Self-Hardening & Rules', 'Rule proteksi otomatis hasil pembelajaran AI saat ada serangan lolos.'],
     settings: ['Settings & AI Key', 'Konfigurasi Public URL Master dan API Key AI Eksternal.'],
@@ -241,7 +243,7 @@ function renderTimeSeriesChart(series) {
   for (let i = 0; i <= 4; i++) {
     const y = padT + (plotH / 4) * i;
     const val = Math.round(maxVal * (1 - i / 4));
-    grid += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#232f46" stroke-dasharray="3 3" />`;
+    grid += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="rgba(148,163,184,0.14)" stroke-dasharray="3 3" />`;
     grid += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" fill="#8b9bb4" font-size="10">${val}</text>`;
   }
 
@@ -256,7 +258,7 @@ function renderCategories(cats) {
   }
   const maxC = Math.max(1, ...cats.map((c) => c.count));
   const colors = {
-    webshell: '#ef4444', judol: '#ec4899', malware: '#f97316',
+    webshell: '#ef4444', judol: '#ec4899', malware: '#f97316', obfuscation: '#f59e0b',
     rce: '#ef4444', sqli: '#f59e0b', xss: '#eab308', lfi: '#8b5cf6', self_hardened: '#10b981',
   };
   box.innerHTML = cats.slice(0, 8).map((c) => {
@@ -455,13 +457,17 @@ document.querySelectorAll('.copy-btn').forEach((b) => {
 
 window.copyText = async (txt) => {
   await navigator.clipboard.writeText(txt);
-  toast('Tersalin', 'Perintah installer disalin ke clipboard.', 'info');
+  toast('Tersalin', 'Teks disalin ke clipboard.', 'info');
 };
 
-// Findings
+// Findings + Bulk Selection
 ['findings-filter-agent', 'findings-filter-cat', 'findings-filter-status'].forEach((id) => {
-  $(id).onchange = loadFindings;
+  $(id).onchange = () => {
+    state.selectedFindings.clear();
+    loadFindings();
+  };
 });
+$('findings-search').oninput = () => renderFindingsList();
 
 async function loadFindings() {
   const q = new URLSearchParams({
@@ -470,42 +476,188 @@ async function loadFindings() {
     status: $('findings-filter-status').value,
   });
   const data = await api('/api/findings?' + q.toString());
-  const tb = $('findings-table');
-  const rows = data.findings || [];
-  if (!rows.length) {
-    tb.innerHTML = '<tr><td colspan="7" class="muted">Tidak ada temuan sesuai filter.</td></tr>';
-    return;
+  state.findings = data.findings || [];
+  // Prune selections no longer in loaded dataset
+  const validIds = new Set(state.findings.map((f) => f.id));
+  for (const id of Array.from(state.selectedFindings)) {
+    if (!validIds.has(id)) state.selectedFindings.delete(id);
   }
-  tb.innerHTML = rows.map((f) => `
-    <tr>
-      <td class="small muted">${fmtTime(f.detected_at)}</td>
-      <td>${esc(f.agent_name)}</td>
-      <td><span class="pill pill-${esc(f.severity)}">${esc(f.category)}</span></td>
-      <td><code>${esc(f.file_path)}:${f.line_number}</code></td>
-      <td class="small">
-        <div><strong>${esc(f.rule_matched)}</strong></div>
-        <pre style="margin-top:4px;max-width:340px;max-height:80px;overflow:auto">${esc(f.snippet)}</pre>
-        ${f.ai_analysis ? `<div class="ok-banner" style="margin-top:6px">${esc(f.ai_analysis)}</div>` : ''}
-      </td>
-      <td><span class="pill pill-${esc(f.status)}">${esc(f.status)}</span></td>
-      <td class="btn-row">
-        <button class="btn btn-ghost small" onclick="analyzeFinding('${esc(f.id)}')">AI Cek</button>
-        <button class="btn btn-primary small" onclick="setFindingStatus('${esc(f.id)}','resolved')">Resolve</button>
-      </td>
-    </tr>
-  `).join('');
+  renderFindingsList();
 }
 
-window.setFindingStatus = async (id, status) => {
+function getFilteredFindings() {
+  const term = ($('findings-search').value || '').trim().toLowerCase();
+  if (!term) return state.findings;
+  return state.findings.filter((f) =>
+    (f.file_path || '').toLowerCase().includes(term) ||
+    (f.rule_matched || '').toLowerCase().includes(term) ||
+    (f.agent_name || '').toLowerCase().includes(term) ||
+    (f.snippet || '').toLowerCase().includes(term)
+  );
+}
+
+function renderFindingsList() {
+  const rows = getFilteredFindings();
+  const box = $('findings-list');
+  $('findings-count-label').textContent = `(${rows.length} temuan)`;
+
+  if (!rows.length) {
+    box.innerHTML = '<div class="card muted">Tidak ada temuan sesuai filter.</div>';
+    updateBulkUI(rows);
+    return;
+  }
+
+  box.innerHTML = rows.map((f) => {
+    const checked = state.selectedFindings.has(f.id);
+    return `
+      <div class="finding-item ${checked ? 'selected' : ''}" data-fid="${esc(f.id)}">
+        <div class="finding-check">
+          <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleFindingSelect('${esc(f.id)}', this.checked)" />
+        </div>
+        <div class="finding-main">
+          <div class="finding-top">
+            <div class="finding-title-group">
+              <span class="pill pill-${esc(f.severity)}">${esc(f.category)}</span>
+              <span class="finding-rule">${esc(f.rule_matched)}</span>
+              <span class="pill pill-${esc(f.status)}">${esc(f.status)}</span>
+            </div>
+            <div class="finding-meta">
+              <span>${esc(f.agent_name)}</span>
+              <span>&bull;</span>
+              <span>${fmtTime(f.detected_at)}</span>
+            </div>
+          </div>
+          <div class="finding-path">${esc(f.file_path)}:${f.line_number}</div>
+          <div class="finding-snippet" title="${esc(f.snippet)}">${esc(f.snippet)}</div>
+          ${f.ai_analysis ? `<div class="finding-ai"><strong>AI:</strong> ${esc(f.ai_analysis)}</div>` : ''}
+        </div>
+        <div class="finding-actions">
+          <button class="btn btn-ghost small" onclick="inspectFinding('${esc(f.id)}')">Inspect</button>
+          <button class="btn btn-ghost small" onclick="analyzeFinding('${esc(f.id)}')">AI Cek</button>
+          <button class="btn btn-primary small" onclick="setFindingStatus('${esc(f.id)}','resolved')">Resolve</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  updateBulkUI(rows);
+}
+
+function updateBulkUI(visibleRows) {
+  const count = state.selectedFindings.size;
+  $('findings-selected-count').textContent = `${count} dipilih`;
+  $('findings-bulk-actions').classList.toggle('hidden', count === 0);
+  const allVisibleChecked = visibleRows.length > 0 && visibleRows.every((f) => state.selectedFindings.has(f.id));
+  $('findings-select-all').checked = allVisibleChecked;
+}
+
+window.toggleFindingSelect = (id, isChecked) => {
+  if (isChecked) state.selectedFindings.add(id);
+  else state.selectedFindings.delete(id);
+  const item = document.querySelector(`.finding-item[data-fid="${CSS.escape(id)}"]`);
+  if (item) item.classList.toggle('selected', isChecked);
+  updateBulkUI(getFilteredFindings());
+};
+
+$('findings-select-all').onchange = (e) => {
+  const rows = getFilteredFindings();
+  if (e.target.checked) rows.forEach((f) => state.selectedFindings.add(f.id));
+  else rows.forEach((f) => state.selectedFindings.delete(f.id));
+  renderFindingsList();
+};
+
+$('btn-bulk-clear').onclick = () => {
+  state.selectedFindings.clear();
+  renderFindingsList();
+};
+
+$('btn-bulk-resolve').onclick = () => runBulkStatus('resolved');
+$('btn-bulk-fp').onclick = () => runBulkStatus('false_positive');
+
+async function runBulkStatus(status) {
+  const ids = Array.from(state.selectedFindings);
+  if (!ids.length) return;
+  await api('/api/findings/bulk-status', {
+    method: 'POST',
+    body: JSON.stringify({ ids, status }),
+  });
+  toast('Bulk Update Selesai', `${ids.length} temuan ditandai sebagai ${status}.`, 'info');
+  state.selectedFindings.clear();
+  loadFindings();
+}
+
+$('btn-bulk-ai').onclick = async () => {
+  const ids = Array.from(state.selectedFindings);
+  if (!ids.length) return;
+  if (ids.length > 30) {
+    toast('Maksimal 30 Temuan per Batch', 'Silakan pilih hingga 30 temuan sekali jalan agar cepat dan hemat kuota AI.', 'medium');
+    return;
+  }
+  const btn = $('btn-bulk-ai');
+  btn.disabled = true;
+  btn.textContent = 'Menganalisis...';
+  try {
+    toast('Mass AI Cek Dimulai', `Menganalisis ${ids.length} temuan (pola sama otomatis dideduplikasi)...`, 'info');
+    const res = await api('/api/findings/bulk-analyze', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
+    if (res.failed > 0 && res.last_error) {
+      toast('Mass AI Cek Selesai Sebagian', `Berhasil: ${res.analyzed}, Gagal: ${res.failed} (${res.last_error})`, 'high');
+    } else {
+      toast('Mass AI Cek Selesai', `${res.analyzed} temuan berhasil dianalisis AI.`, 'info');
+    }
+    loadFindings();
+  } catch (e) {
+    toast('Gagal Mass AI Cek', e.message, 'high');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Mass AI Cek';
+  }
+};
+
+window.inspectFinding = (id) => {
+  const f = state.findings.find((x) => x.id === id);
+  if (!f) return;
+  $('fmodal-title').textContent = f.rule_matched;
+  $('fmodal-body').innerHTML = `
+    <div class="btn-row" style="align-items:center">
+      <span class="pill pill-${esc(f.severity)}">${esc(f.category)}</span>
+      <span class="pill pill-${esc(f.status)}">${esc(f.status)}</span>
+      <span class="small muted">${esc(f.agent_name)} &bull; ${fmtTime(f.detected_at)}</span>
+    </div>
+    <div class="installer-box">
+      <div class="installer-title">Lokasi File &amp; Hash</div>
+      <code>${esc(f.file_path)}:${f.line_number} (sha256: ${esc(f.file_hash || '-')})</code>
+    </div>
+    <div class="installer-box">
+      <div class="installer-title">Snippet Kode Terdeteksi</div>
+      <pre style="max-height:240px;overflow:auto">${esc(f.snippet)}</pre>
+    </div>
+    ${f.ai_analysis ? `<div class="finding-ai"><strong>Hasil Analisis AI:</strong><br/>${esc(f.ai_analysis)}</div>` : ''}
+    <div class="btn-row">
+      <button class="btn btn-ghost small" onclick="analyzeFinding('${esc(f.id)}', true)">AI Cek</button>
+      <button class="btn btn-primary small" onclick="setFindingStatus('${esc(f.id)}','resolved', true)">Resolve</button>
+      <button class="btn btn-ghost small" onclick="setFindingStatus('${esc(f.id)}','false_positive', true)">False Positive</button>
+    </div>
+  `;
+  $('modal-finding').classList.remove('hidden');
+};
+
+$('btn-close-finding').onclick = () => $('modal-finding').classList.add('hidden');
+
+window.setFindingStatus = async (id, status, closeModal = false) => {
   await api(`/api/findings/${id}/status`, { method: 'POST', body: JSON.stringify({ status }) });
+  if (closeModal) $('modal-finding').classList.add('hidden');
   loadFindings();
 };
 
-window.analyzeFinding = async (id) => {
+window.analyzeFinding = async (id, refreshModal = false) => {
   try {
     toast('Menganalisis...', 'Mengirim snippet ke AI Eksternal...', 'info');
     await api(`/api/findings/${id}/analyze`, { method: 'POST' });
-    loadFindings();
+    await loadFindings();
+    if (refreshModal) inspectFinding(id);
   } catch (e) {
     toast('Gagal AI Analisis', e.message, 'high');
   }
@@ -525,18 +677,16 @@ async function loadTraffic() {
   const tb = $('traffic-table');
   const rows = data.events || [];
   if (!rows.length) {
-    tb.innerHTML = '<tr><td colspan="8" class="muted">Belum ada trafik mencurigakan.</td></tr>';
+    tb.innerHTML = '<tr><td colspan="6" class="muted">Belum ada trafik mencurigakan.</td></tr>';
     return;
   }
   tb.innerHTML = rows.map((t) => `
     <tr>
-      <td class="small muted">${fmtTime(t.created_at)}</td>
-      <td>${esc(t.agent_name)}</td>
+      <td><strong>${esc(t.agent_name)}</strong><div class="small muted">${fmtTime(t.created_at)}</div></td>
       <td><code>${esc(t.source_ip)}</code></td>
-      <td class="small"><code>${esc(t.method)} ${esc(t.path)}${t.query ? '?' + esc(t.query) : ''}</code></td>
-      <td><span class="pill pill-${esc(t.severity)}">${esc(t.category)}</span></td>
+      <td><code class="code-inline" title="${esc(t.method + ' ' + t.path + (t.query ? '?' + t.query : ''))}">${esc(t.method)} ${esc(t.path)}${t.query ? '?' + esc(t.query) : ''}</code></td>
+      <td><span class="pill pill-${esc(t.severity)}">${esc(t.category)}</span><div class="small muted" style="margin-top:4px">${esc(t.rule_name)}</div></td>
       <td><span class="pill pill-${esc(t.action)}">${esc(t.action)}</span></td>
-      <td class="small muted">${esc(t.rule_name)}</td>
       <td><button class="btn btn-ghost small" onclick="hardenTraffic('${esc(t.id)}')">AI Harden</button></td>
     </tr>
   `).join('');
@@ -562,9 +712,9 @@ async function loadHardening() {
         <strong>${esc(i.agent_name)} &bull; ${esc(i.trigger_type)}</strong>
         <span class="small muted">${fmtTime(i.detected_at)}</span>
       </div>
-      <div class="small" style="margin:4px 0"><code>${esc(i.method)} ${esc(i.path)}</code> (HTTP ${i.response_status})</div>
+      <div class="small" style="margin:6px 0"><code>${esc(i.method)} ${esc(i.path)}</code> (HTTP ${i.response_status})</div>
       <div class="small muted">${esc(i.ai_summary)}</div>
-      <div class="small" style="color:#34d399;margin-top:4px">Engine: ${esc(i.engine_used)} | Rule: ${esc(i.generated_rule_id)}</div>
+      <div class="small" style="color:#34d399;margin-top:6px">Engine: ${esc(i.engine_used)} | Rule: ${esc(i.generated_rule_id)}</div>
     </div>
   `).join('') : '<div class="muted small">Belum ada insiden bypass yang memicu self-hardening.</div>';
 
@@ -575,7 +725,7 @@ async function loadHardening() {
       <td><strong>${esc(r.name)}</strong><div class="small muted">${esc(r.reason)}</div></td>
       <td class="small">${esc(r.agent_id)} ${r.path_prefix ? '(' + esc(r.path_prefix) + ')' : ''}</td>
       <td><span class="pill ${r.source === 'ai_self_hardening' ? 'pill-online' : 'pill-info'}">${esc(r.source)}</span></td>
-      <td class="small"><code>${esc(r.target_field)}: ${esc(r.pattern)}</code></td>
+      <td class="small"><code class="code-inline" title="${esc(r.pattern)}">${esc(r.target_field)}: ${esc(r.pattern)}</code></td>
       <td>${r.hit_count}</td>
       <td><button class="btn btn-ghost small" onclick="toggleRule('${esc(r.id)}', ${!r.enabled})">${r.enabled ? 'Aktif' : 'Nonaktif'}</button></td>
       <td>${r.source !== 'builtin' ? `<button class="btn btn-danger small" onclick="deleteRule('${esc(r.id)}')">Hapus</button>` : ''}</td>
@@ -682,11 +832,11 @@ function renderNotifs(list) {
   const box = $('notif-list');
   box.innerHTML = list.length ? list.map((n) => `
     <div class="notif-item">
-      <div style="display:flex;justify-content:space-between">
+      <div style="display:flex;justify-content:space-between;gap:8px">
         <strong>${esc(n.title)}</strong>
         <span class="muted">${fmtTime(n.created_at)}</span>
       </div>
-      <div class="muted">${esc(n.message)}</div>
+      <div class="muted" style="margin-top:2px">${esc(n.message)}</div>
     </div>
   `).join('') : '<div class="notif-item muted">Belum ada notifikasi.</div>';
 }
@@ -713,6 +863,9 @@ function connectSSE() {
     $('notif-badge').classList.remove('hidden');
     loadNotifications();
     if (state.view === 'overview') loadOverview();
+    if (state.view === 'findings' && state.selectedFindings.size === 0) loadFindings();
+    if (state.view === 'traffic') loadTraffic();
+    if (state.view === 'hardening') loadHardening();
   });
   state.sse = es;
 }

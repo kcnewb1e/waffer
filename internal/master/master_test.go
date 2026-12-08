@@ -116,3 +116,99 @@ func TestMasterAgentLifecycleInstallersAndSelfHardening(t *testing.T) {
 		}
 	}
 }
+
+func TestMasterBulkFindingsAnalyzeAndStatus(t *testing.T) {
+	tmp := t.TempDir()
+	store, err := NewStore(filepath.Join(tmp, "bulk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	_ = store.SetSetting("admin_pass_hash", HashString("secret123"))
+
+	// Mock OpenAI-compatible AI endpoint
+	aiCalls := 0
+	mockAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		aiCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"False positive: library JS minified standar."}}]}`))
+	}))
+	defer mockAI.Close()
+
+	_ = store.SaveAISettings(shared.AISettings{
+		Provider: "custom",
+		APIKey:   "test-key",
+		BaseURL:  mockAI.URL,
+		Model:    "gpt-4o-mini",
+	})
+
+	ag, err := store.CreateAgent(CreateAgentParams{Name: "blog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Two findings with identical (rule + snippet) should deduplicate to 1 AI call
+	_ = store.SaveFinding(shared.Finding{
+		ID: "fnd_1", AgentID: ag.Agent.ID, Category: "obfuscation", Severity: "high",
+		FilePath: "/var/www/a.min.js", RuleMatched: "Hex Blob", Snippet: "String.fromCharCode(1,2,3)", Status: "open",
+	})
+	_ = store.SaveFinding(shared.Finding{
+		ID: "fnd_2", AgentID: ag.Agent.ID, Category: "obfuscation", Severity: "high",
+		FilePath: "/var/www/b.min.js", RuleMatched: "Hex Blob", Snippet: "String.fromCharCode(1,2,3)", Status: "open",
+	})
+
+	srv, err := NewServer(store, NewAIEngine(), waffer.WebFS, tmp, "sec", "http://localhost:9090")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Router())
+	defer ts.Close()
+
+	loginRes, err := http.Post(ts.URL+"/api/auth/login", "application/json", strings.NewReader(`{"password":"secret123"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookies := loginRes.Cookies()
+	_ = loginRes.Body.Close()
+
+	// Bulk AI analyze
+	reqAI, _ := http.NewRequest("POST", ts.URL+"/api/findings/bulk-analyze", strings.NewReader(`{"ids":["fnd_1","fnd_2"]}`))
+	reqAI.Header.Set("Content-Type", "application/json")
+	for _, c := range cookies {
+		reqAI.AddCookie(c)
+	}
+	resAI, err := http.DefaultClient.Do(reqAI)
+	if err != nil || resAI.StatusCode != 200 {
+		t.Fatalf("bulk-analyze failed: %v %v", err, resAI)
+	}
+	var aiOut struct {
+		OK       bool `json:"ok"`
+		Analyzed int  `json:"analyzed"`
+		Failed   int  `json:"failed"`
+	}
+	_ = json.NewDecoder(resAI.Body).Decode(&aiOut)
+	_ = resAI.Body.Close()
+	if !aiOut.OK || aiOut.Analyzed != 2 || aiOut.Failed != 0 || aiCalls != 1 {
+		t.Fatalf("unexpected bulk-analyze result: %+v aiCalls=%d", aiOut, aiCalls)
+	}
+
+	// Bulk resolve
+	reqSt, _ := http.NewRequest("POST", ts.URL+"/api/findings/bulk-status", strings.NewReader(`{"ids":["fnd_1","fnd_2"],"status":"false_positive"}`))
+	reqSt.Header.Set("Content-Type", "application/json")
+	for _, c := range cookies {
+		reqSt.AddCookie(c)
+	}
+	resSt, err := http.DefaultClient.Do(reqSt)
+	if err != nil || resSt.StatusCode != 200 {
+		t.Fatalf("bulk-status failed: %v", err)
+	}
+	_ = resSt.Body.Close()
+
+	items, _ := store.GetFindingsByIDs([]string{"fnd_1", "fnd_2"})
+	for _, it := range items {
+		if it.Status != "false_positive" || !strings.Contains(it.AIAnalysis, "False positive") {
+			t.Fatalf("expected updated status and AI analysis, got: %+v", it)
+		}
+	}
+}

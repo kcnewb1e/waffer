@@ -509,6 +509,54 @@ func (s *Store) UpdateFindingStatus(id, status string) error {
 	return err
 }
 
+func (s *Store) BulkUpdateFindingStatus(ids []string, status string) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	if status != "open" && status != "resolved" && status != "false_positive" {
+		return 0, errors.New("invalid status")
+	}
+	placeholders := strings.Repeat("?,", len(ids))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, status)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	res, err := s.db.Exec(`UPDATE findings SET status = ? WHERE id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (s *Store) GetFindingsByIDs(ids []string) ([]shared.Finding, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	placeholders := strings.Repeat("?,", len(ids))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	q := `SELECT f.id, f.agent_id, COALESCE(a.name, f.agent_id), f.category, f.severity, f.file_path, f.file_hash, f.line_number, f.rule_matched, f.snippet, f.ai_analysis, f.status, f.detected_at
+	      FROM findings f LEFT JOIN agents a ON a.id = f.agent_id WHERE f.id IN (` + placeholders + `)`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var res []shared.Finding
+	for rows.Next() {
+		var f shared.Finding
+		if err := rows.Scan(&f.ID, &f.AgentID, &f.AgentName, &f.Category, &f.Severity, &f.FilePath, &f.FileHash, &f.LineNumber, &f.RuleMatched, &f.Snippet, &f.AIAnalysis, &f.Status, &f.DetectedAt); err == nil {
+			res = append(res, f)
+		}
+	}
+	return res, nil
+}
+
 func (s *Store) ListFindings(agentID, category, status string, limit int) ([]shared.Finding, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
