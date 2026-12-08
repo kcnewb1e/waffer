@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Waffer - Agentic WAF Master Panel</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Auth / First-Run Setup Screen -->
+  <div id="auth-screen" class="auth-wrap hidden">
+    <div class="auth-card">
+      <div class="brand-row">
+        <div class="logo-badge">W</div>
+        <div>
+          <h1>Waffer</h1>
+          <p class="muted">Agentic WAF Control Plane</p>
+        </div>
+      </div>
+      <div id="setup-form" class="hidden">
+        <h2>Setup Awal Master Panel</h2>
+        <p class="muted small">Buat password admin untuk mengamankan dashboard panel Anda.</p>
+        <label>Password Admin</label>
+        <input type="password" id="setup-pass" placeholder="Minimal 4 karakter" />
+        <label>Public URL Master (Opsional)</label>
+        <input type="text" id="setup-puburl" placeholder="https://waf.domainanda.com" />
+        <button class="btn btn-primary full" id="btn-setup">Simpan &amp; Masuk</button>
+      </div>
+      <div id="login-form" class="hidden">
+        <h2>Masuk ke Master Panel</h2>
+        <label>Password Admin</label>
+        <input type="password" id="login-pass" placeholder="Masukkan password admin" />
+        <button class="btn btn-primary full" id="btn-login">Masuk</button>
+      </div>
+      <div id="auth-error" class="error-msg hidden"></div>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand-row">
+        <div class="logo-badge">W</div>
+        <div>
+          <div class="brand-title">Waffer</div>
+          <div class="brand-sub">Agentic WAF</div>
+        </div>
+      </div>
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="overview">Overview</button>
+        <button class="nav-item" data-view="agents">Agents &amp; Installer</button>
+        <button class="nav-item" data-view="findings">Temuan Malware / Judol</button>
+        <button class="nav-item" data-view="traffic">Trafik Serangan</button>
+        <button class="nav-item" data-view="hardening">Self-Hardening &amp; Rules</button>
+        <button class="nav-item" data-view="settings">Settings &amp; AI Key</button>
+      </nav>
+      <div class="sidebar-footer">
+        <div class="live-pill"><span class="dot pulse"></span> Live Protection</div>
+        <button class="btn btn-ghost small" id="btn-logout">Keluar</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">Overview</h1>
+          <p class="muted small" id="page-subtitle">Ringkasan kesehatan agent, deteksi malware/judol, dan self-hardening real-time.</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-primary" id="btn-open-add-agent">+ Tambah Agent</button>
+          <div class="notif-wrap">
+            <button class="btn btn-ghost" id="btn-notif">Notifikasi <span id="notif-badge" class="badge hidden">0</span></button>
+            <div id="notif-dropdown" class="notif-dropdown hidden">
+              <div class="notif-header">
+                <strong>Notifikasi Terbaru</strong>
+                <button class="btn-link" id="btn-clear-notif">Tandai dibaca</button>
+              </div>
+              <div id="notif-list" class="notif-list"></div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <!-- VIEW: OVERVIEW -->
+      <section id="view-overview" class="view">
+        <div class="filter-bar">
+          <div class="segmented" id="granularity-tabs">
+            <button class="seg-btn" data-g="hour">Per Jam (24j)</button>
+            <button class="seg-btn active" data-g="day">Harian (30h)</button>
+            <button class="seg-btn" data-g="month">Bulanan (12b)</button>
+            <button class="seg-btn" data-g="year">Tahunan (5t)</button>
+          </div>
+          <select id="overview-agent-filter" class="select-sm">
+            <option value="">Semua Agent</option>
+          </select>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Total Agent</div>
+            <div class="kpi-val" id="kpi-agents">0</div>
+            <div class="kpi-sub" id="kpi-agents-sub">0 online, 0 offline</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Temuan Malware / Judol</div>
+            <div class="kpi-val danger" id="kpi-findings">0</div>
+            <div class="kpi-sub">Status terbuka di server target</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Serangan Diblokir</div>
+            <div class="kpi-val warn" id="kpi-blocked">0</div>
+            <div class="kpi-sub">Total percobaan ditolak WAF</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Self-Hardening Rules</div>
+            <div class="kpi-val ok" id="kpi-hardened">0</div>
+            <div class="kpi-sub" id="kpi-incidents-sub">0 insiden bypass dipelajari</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>Tren Serangan, Temuan &amp; Self-Hardening</h3>
+              <div class="legend">
+                <span class="leg"><i class="sw sw-block"></i>Diblokir</span>
+                <span class="leg"><i class="sw sw-find"></i>Malware/Judol</span>
+                <span class="leg"><i class="sw sw-hard"></i>Self-Hardened</span>
+              </div>
+            </div>
+            <div id="chart-timeseries" class="chart-box"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Breakdown per Jenis Temuan</h3>
+              <span class="muted small">Periode aktif</span>
+            </div>
+            <div id="chart-categories" class="cat-list"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Ringkasan per Agent</h3>
+            <span class="muted small">Klik agent untuk lihat detail aset, API &amp; installer</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Agent</th>
+                  <th>OS</th>
+                  <th>Status</th>
+                  <th>Resource</th>
+                  <th>Temuan Open</th>
+                  <th>Serangan Diblokir</th>
+                  <th>Hardening Rules</th>
+                </tr>
+              </thead>
+              <tbody id="overview-agent-table"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: AGENTS -->
+      <section id="view-agents" class="view hidden">
+        <div id="agents-grid" class="agents-grid"></div>
+      </section>
+
+      <!-- VIEW: FINDINGS -->
+      <section id="view-findings" class="view hidden">
+        <div class="filter-bar">
+          <select id="findings-filter-agent" class="select-sm"><option value="">Semua Agent</option></select>
+          <select id="findings-filter-cat" class="select-sm">
+            <option value="">Semua Kategori</option>
+            <option value="webshell">Webshell</option>
+            <option value="judol">Judi Online</option>
+            <option value="malware">Malware</option>
+            <option value="obfuscation">Obfuscation</option>
+          </select>
+          <select id="findings-filter-status" class="select-sm">
+            <option value="open">Open</option>
+            <option value="">Semua Status</option>
+            <option value="resolved">Resolved</option>
+            <option value="false_positive">False Positive</option>
+          </select>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Agent</th>
+                  <th>Kategori</th>
+                  <th>Lokasi File</th>
+                  <th>Rule / Snippet</th>
+                  <th>Status</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="findings-table"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: TRAFFIC -->
+      <section id="view-traffic" class="view hidden">
+        <div class="filter-bar">
+          <select id="traffic-filter-agent" class="select-sm"><option value="">Semua Agent</option></select>
+          <select id="traffic-filter-action" class="select-sm">
+            <option value="">Semua Aksi</option>
+            <option value="blocked">Blocked</option>
+            <option value="monitored">Monitored</option>
+          </select>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Agent</th>
+                  <th>IP Sumber</th>
+                  <th>Request</th>
+                  <th>Kategori</th>
+                  <th>Aksi</th>
+                  <th>Rule</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="traffic-table"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: SELF-HARDENING & RULES -->
+      <section id="view-hardening" class="view hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">
+              <h3>Riwayat Self-Hardening (Auto-Patch)</h3>
+              <span class="muted small">Serangan lolos yang otomatis ditambal</span>
+            </div>
+            <div id="incidents-list" class="stack-list"></div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3>Tambah Rule Manual</h3>
+            </div>
+            <div class="form-grid">
+              <input id="rule-name" placeholder="Nama rule (misal: Blokir Admin Path)" />
+              <select id="rule-agent"><option value="*">Semua Agent (*)</option></select>
+              <select id="rule-field">
+                <option value="any">Field: Any</option>
+                <option value="path">Field: Path</option>
+                <option value="query">Field: Query</option>
+                <option value="body">Field: Body</option>
+                <option value="user_agent">Field: User-Agent</option>
+              </select>
+              <input id="rule-prefix" placeholder="Path prefix opsional (misal: /api/upload)" />
+              <input id="rule-pattern" placeholder="Regex / teks payload berbahaya" />
+              <button class="btn btn-primary" id="btn-add-rule">Simpan Rule</button>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Daftar WAF Rules Aktif</h3></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nama Rule</th>
+                  <th>Scope</th>
+                  <th>Sumber</th>
+                  <th>Field &amp; Pattern</th>
+                  <th>Hit</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="rules-table"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: SETTINGS -->
+      <section id="view-settings" class="view hidden">
+        <div class="card max-w-640">
+          <h3>Konfigurasi Master &amp; External AI Engine</h3>
+          <p class="muted small">API Key AI hanya disimpan di Master Panel. Digunakan untuk membuat rule self-hardening saat terjadi bypass dan analisis temuan kode.</p>
+          <div class="form-stack">
+            <label>Public URL Master Panel (dipakai pada script installer)</label>
+            <input id="set-puburl" placeholder="https://waf.domainanda.com" />
+
+            <label>Provider AI Eksternal</label>
+            <select id="set-provider">
+              <option value="gemini">Google Gemini</option>
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic Claude</option>
+              <option value="custom">Custom OpenAI-Compatible (OpenRouter / Groq / Ollama)</option>
+            </select>
+
+            <label>Model AI</label>
+            <input id="set-model" placeholder="gemini-2.5-flash / gpt-4o-mini / claude-3-5-haiku-latest" />
+
+            <label>Custom Base URL (Opsional)</label>
+            <input id="set-baseurl" placeholder="Kosongkan untuk default provider" />
+
+            <label>API Key AI <span id="key-status" class="muted small"></span></label>
+            <input id="set-apikey" type="password" placeholder="Masukkan API key baru (kosongkan jika tidak diubah)" />
+
+            <label class="check-row"><input type="checkbox" id="set-autoharden" /> Aktifkan AI Self-Hardening Otomatis</label>
+
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btn-save-settings">Simpan Konfigurasi</button>
+              <button class="btn btn-ghost" id="btn-test-ai">Test Koneksi AI</button>
+            </div>
+            <div id="settings-msg" class="small"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: ADD AGENT & ONE-CLICK INSTALLER -->
+  <div id="modal-agent" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modal-agent-title">Tambah Agent Baru</h3>
+        <button class="btn-close" id="btn-close-agent-modal">&times;</button>
+      </div>
+      <div id="agent-create-form" class="form-stack">
+        <label>Nama Web / API</label>
+        <input id="ag-name" placeholder="misal: web-toko-prod" />
+        <label>Mode Proteksi</label>
+        <select id="ag-mode">
+          <option value="proxy">Inline Reverse Proxy WAF (Rekomendasi: blokir + self-harden instan)</option>
+          <option value="monitor">Monitor Only (Scan file + deteksi trafik tanpa blokir)</option>
+        </select>
+        <div class="grid-2-tight">
+          <div>
+            <label>Listen Port WAF</label>
+            <input id="ag-listen" value=":8080" />
+          </div>
+          <div>
+            <label>Upstream Web Server</label>
+            <input id="ag-upstream" value="http://127.0.0.1:80" />
+          </div>
+        </div>
+        <label>Folder Webroot / API (pisahkan koma)</label>
+        <input id="ag-paths" value="/var/www/html" placeholder="/var/www/html atau C:\inetpub\wwwroot" />
+        <button class="btn btn-primary" id="btn-submit-agent">Buat Agent &amp; Generate Installer</button>
+      </div>
+      <div id="agent-install-result" class="hidden form-stack">
+        <div class="ok-banner">Agent berhasil dibuat dengan identifier unik!</div>
+        <div class="installer-box">
+          <div class="installer-title">Linux (1-Baris Command Terminal)</div>
+          <code id="inst-linux-cmd"></code>
+          <button class="btn btn-ghost small copy-btn" data-copy="inst-linux-cmd">Salin Command Linux</button>
+        </div>
+        <div class="installer-box">
+          <div class="installer-title">Windows (PowerShell Administrator)</div>
+          <code id="inst-win-cmd"></code>
+          <div class="btn-row">
+            <button class="btn btn-ghost small copy-btn" data-copy="inst-win-cmd">Salin PowerShell</button>
+            <a id="inst-win-bat" class="btn btn-primary small" href="#" download>Download 1-Click Installer (.bat)</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: AGENT DETAIL -->
+  <div id="modal-detail" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <h3 id="detail-title">Detail Agent</h3>
+        <button class="btn-close" id="btn-close-detail">&times;</button>
+      </div>
+      <div id="detail-body" class="form-stack"></div>
+    </div>
+  </div>
+
+  <!-- TOAST CONTAINER -->
+  <div id="toast-box" class="toast-box"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,969 @@
+package master
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/waffer/waffer/internal/shared"
+	_ "modernc.org/sqlite"
+)
+
+// Store wraps SQLite persistence for the Master control plane.
+type Store struct {
+	db *sql.DB
+}
+
+func NewStore(dbPath string) (*Store, error) {
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // SQLite single-writer safety
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		return nil, err
+	}
+	if err := s.seedBuiltinRules(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+func (s *Store) migrate() error {
+	schema := `
+CREATE TABLE IF NOT EXISTS settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agents (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	token_hash TEXT NOT NULL,
+	agent_token TEXT NOT NULL,
+	install_token TEXT UNIQUE NOT NULL,
+	os TEXT DEFAULT '',
+	arch TEXT DEFAULT '',
+	hostname TEXT DEFAULT '',
+	ip_address TEXT DEFAULT '',
+	mode TEXT NOT NULL DEFAULT 'proxy',
+	listen_addr TEXT NOT NULL DEFAULT ':8080',
+	upstream_url TEXT NOT NULL DEFAULT 'http://127.0.0.1:80',
+	watch_paths TEXT NOT NULL DEFAULT '[]',
+	status TEXT NOT NULL DEFAULT 'pending',
+	version TEXT DEFAULT '',
+	cpu_percent REAL DEFAULT 0,
+	memory_mb REAL DEFAULT 0,
+	files_count INTEGER DEFAULT 0,
+	endpoints_count INTEGER DEFAULT 0,
+	force_scan INTEGER DEFAULT 0,
+	last_seen DATETIME,
+	created_at DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS enumerations (
+	agent_id TEXT PRIMARY KEY,
+	report_json TEXT NOT NULL,
+	updated_at DATETIME NOT NULL,
+	FOREIGN KEY(agent_id) REFERENCES agents(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS findings (
+	id TEXT PRIMARY KEY,
+	agent_id TEXT NOT NULL,
+	category TEXT NOT NULL,
+	severity TEXT NOT NULL,
+	file_path TEXT NOT NULL,
+	file_hash TEXT DEFAULT '',
+	line_number INTEGER DEFAULT 0,
+	rule_matched TEXT NOT NULL,
+	snippet TEXT DEFAULT '',
+	ai_analysis TEXT DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'open',
+	detected_at DATETIME NOT NULL,
+	FOREIGN KEY(agent_id) REFERENCES agents(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_findings_agent_time ON findings(agent_id, detected_at);
+CREATE INDEX IF NOT EXISTS idx_findings_cat ON findings(category, detected_at);
+
+CREATE TABLE IF NOT EXISTS traffic_events (
+	id TEXT PRIMARY KEY,
+	agent_id TEXT NOT NULL,
+	source_ip TEXT NOT NULL,
+	method TEXT NOT NULL,
+	path TEXT NOT NULL,
+	query TEXT DEFAULT '',
+	user_agent TEXT DEFAULT '',
+	headers_sample TEXT DEFAULT '',
+	body_sample TEXT DEFAULT '',
+	category TEXT NOT NULL,
+	severity TEXT NOT NULL,
+	action TEXT NOT NULL,
+	rule_id TEXT DEFAULT '',
+	rule_name TEXT DEFAULT '',
+	status_code INTEGER DEFAULT 403,
+	created_at DATETIME NOT NULL,
+	FOREIGN KEY(agent_id) REFERENCES agents(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_traffic_agent_time ON traffic_events(agent_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_traffic_cat ON traffic_events(category, created_at);
+
+CREATE TABLE IF NOT EXISTS bypass_incidents (
+	id TEXT PRIMARY KEY,
+	agent_id TEXT NOT NULL,
+	trigger_type TEXT NOT NULL,
+	source_ip TEXT NOT NULL,
+	method TEXT NOT NULL,
+	path TEXT NOT NULL,
+	query TEXT DEFAULT '',
+	user_agent TEXT DEFAULT '',
+	headers_sample TEXT DEFAULT '',
+	body_sample TEXT DEFAULT '',
+	response_status INTEGER DEFAULT 0,
+	response_sample TEXT DEFAULT '',
+	correlated_file TEXT DEFAULT '',
+	ai_summary TEXT DEFAULT '',
+	generated_rule_id TEXT DEFAULT '',
+	engine_used TEXT DEFAULT '',
+	detected_at DATETIME NOT NULL,
+	FOREIGN KEY(agent_id) REFERENCES agents(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS waf_rules (
+	id TEXT PRIMARY KEY,
+	agent_id TEXT NOT NULL DEFAULT '*',
+	name TEXT NOT NULL,
+	category TEXT NOT NULL,
+	severity TEXT NOT NULL,
+	source TEXT NOT NULL,
+	target_field TEXT NOT NULL,
+	path_prefix TEXT DEFAULT '',
+	pattern TEXT NOT NULL,
+	is_regex INTEGER NOT NULL DEFAULT 1,
+	action TEXT NOT NULL DEFAULT 'block',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	hit_count INTEGER NOT NULL DEFAULT 0,
+	reason TEXT DEFAULT '',
+	created_at DATETIME NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+	id TEXT PRIMARY KEY,
+	type TEXT NOT NULL,
+	severity TEXT NOT NULL,
+	agent_id TEXT DEFAULT '',
+	agent_name TEXT DEFAULT '',
+	title TEXT NOT NULL,
+	message TEXT NOT NULL,
+	is_read INTEGER DEFAULT 0,
+	created_at DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notif_time ON notifications(created_at DESC);
+`
+	_, err := s.db.Exec(schema)
+	return err
+}
+
+func (s *Store) seedBuiltinRules() error {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM waf_rules WHERE source = 'builtin'`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+
+	now := time.Now().UTC()
+	builtins := []shared.WAFRule{
+		{
+			ID: "rule_builtin_sqli", AgentID: "*", Name: "SQL Injection Core",
+			Category: "sqli", Severity: "high", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)(union\s+(all\s+)?select|sleep\(\s*\d+\s*\)|benchmark\(\s*\d+|waitfor\s+delay|information_schema\.tables|'\s*or\s+['\d]+=['\d]+|"\s*or\s+["\d]+=["\d]+)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects common SQL injection payloads", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_xss", AgentID: "*", Name: "XSS Script & Event Injection",
+			Category: "xss", Severity: "medium", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)(<\s*script\b|javascript\s*:|on(error|load|mouseover|focus|click)\s*=|<\s*iframe\b[^>]*src\s*=)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects reflected/stored XSS vectors", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_lfi", AgentID: "*", Name: "Path Traversal & LFI",
+			Category: "lfi", Severity: "high", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)(\.\./\.\./|\.\.\\\.\.\\|/etc/passwd|/etc/shadow|/proc/self/environ|c:\\windows\\win\.ini|php://(filter|input))`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks directory traversal and local file inclusion", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_rce", AgentID: "*", Name: "OS Command Injection / RCE",
+			Category: "rce", Severity: "critical", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)(;\s*(cat|id|whoami|uname|wget|curl|nc|bash|sh|powershell|cmd\.exe)\b|\$\((curl|wget|id|whoami|bash)|` + "`" + `(id|whoami|uname)` + "`" + `|eval\s*\(\s*base64_decode)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks OS command injection and PHP eval probes", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_sensitive", AgentID: "*", Name: "Sensitive File & Secret Probe",
+			Category: "scanner", Severity: "high", Source: "builtin", TargetField: "path",
+			Pattern: `(?i)^/(\.env|\.git(/|$)|\.svn/|\.htaccess|wp-config\.php\.bak|phpinfo\.php|composer\.(json|lock)|id_rsa)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks automated probing for secrets and config files", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_webshell_probe", AgentID: "*", Name: "Known Webshell Execution Probe",
+			Category: "webshell_probe", Severity: "critical", Source: "builtin", TargetField: "path",
+			Pattern: `(?i)(/(uploads|images|files|tmp)/.*\.(php[0-9]?|phtml|phar|aspx|jsp)$|/(c99|r57|wso|b374k|alfa|FilesMan)\.php$)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks execution attempts against webshells in upload paths", CreatedAt: now,
+		},
+	}
+
+	for _, r := range builtins {
+		if err := s.UpsertRule(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Helpers
+func RandomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func HashString(val string) string {
+	h := sha256.Sum256([]byte(val))
+	return hex.EncodeToString(h[:])
+}
+
+// Settings methods
+func (s *Store) GetSetting(key string) (string, error) {
+	var val string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return val, err
+}
+
+func (s *Store) SetSetting(key, val string) error {
+	_, err := s.db.Exec(`INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, val)
+	return err
+}
+
+func (s *Store) GetAISettings() (shared.AISettings, error) {
+	raw, err := s.GetSetting("ai_settings")
+	if err != nil || raw == "" {
+		return shared.AISettings{
+			Provider:    "gemini",
+			Model:       "gemini-2.5-flash",
+			AutoHarden:  true,
+			AutoAnalyze: true,
+		}, err
+	}
+	var cfg shared.AISettings
+	_ = json.Unmarshal([]byte(raw), &cfg)
+	if cfg.Provider == "" {
+		cfg.Provider = "gemini"
+	}
+	return cfg, nil
+}
+
+func (s *Store) SaveAISettings(cfg shared.AISettings) error {
+	existing, _ := s.GetAISettings()
+	if cfg.APIKey == "" || strings.HasPrefix(cfg.APIKey, "***") {
+		cfg.APIKey = existing.APIKey
+	}
+	b, _ := json.Marshal(cfg)
+	return s.SetSetting("ai_settings", string(b))
+}
+
+// Agent methods
+type CreateAgentParams struct {
+	Name        string   `json:"name"`
+	Mode        string   `json:"mode"`
+	ListenAddr  string   `json:"listen_addr"`
+	UpstreamURL string   `json:"upstream_url"`
+	WatchPaths  []string `json:"watch_paths"`
+}
+
+type CreatedAgentBundle struct {
+	Agent        shared.AgentRecord `json:"agent"`
+	AgentToken   string             `json:"agent_token"`
+	InstallToken string             `json:"install_token"`
+}
+
+func (s *Store) CreateAgent(p CreateAgentParams) (*CreatedAgentBundle, error) {
+	if strings.TrimSpace(p.Name) == "" {
+		return nil, errors.New("agent name is required")
+	}
+	if p.Mode == "" {
+		p.Mode = "proxy"
+	}
+	if p.ListenAddr == "" {
+		p.ListenAddr = ":8080"
+	}
+	if p.UpstreamURL == "" {
+		p.UpstreamURL = "http://127.0.0.1:80"
+	}
+	if len(p.WatchPaths) == 0 {
+		p.WatchPaths = []string{"/var/www"}
+	}
+
+	id := "agt_" + RandomHex(6)
+	agentToken := "wfr_" + RandomHex(24)
+	installToken := "ins_" + RandomHex(16)
+	now := time.Now().UTC()
+	wpJSON, _ := json.Marshal(p.WatchPaths)
+
+	_, err := s.db.Exec(`
+		INSERT INTO agents (id, name, token_hash, agent_token, install_token, mode, listen_addr, upstream_url, watch_paths, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+		id, p.Name, HashString(agentToken), agentToken, installToken, p.Mode, p.ListenAddr, p.UpstreamURL, string(wpJSON), now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	ag, err := s.GetAgent(id)
+	if err != nil {
+		return nil, err
+	}
+	return &CreatedAgentBundle{
+		Agent:        *ag,
+		AgentToken:   agentToken,
+		InstallToken: installToken,
+	}, nil
+}
+
+func (s *Store) GetAgentByToken(token string) (*shared.AgentRecord, error) {
+	row := s.db.QueryRow(`SELECT id, name, os, arch, hostname, ip_address, mode, listen_addr, upstream_url, watch_paths, status, version, cpu_percent, memory_mb, files_count, endpoints_count, last_seen, created_at FROM agents WHERE token_hash = ?`, HashString(token))
+	return scanAgentRow(row)
+}
+
+func (s *Store) GetAgentByInstallToken(installToken string) (agent *shared.AgentRecord, agentToken string, err error) {
+	var wpJSON string
+	var lastSeen sql.NullTime
+	var ag shared.AgentRecord
+	err = s.db.QueryRow(`
+		SELECT id, name, agent_token, os, arch, hostname, ip_address, mode, listen_addr, upstream_url, watch_paths, status, version, cpu_percent, memory_mb, files_count, endpoints_count, last_seen, created_at
+		FROM agents WHERE install_token = ?`, installToken).
+		Scan(&ag.ID, &ag.Name, &agentToken, &ag.OS, &ag.Arch, &ag.Hostname, &ag.IPAddress, &ag.Mode, &ag.ListenAddr, &ag.UpstreamURL, &wpJSON, &ag.Status, &ag.Version, &ag.CPUPercent, &ag.MemoryMB, &ag.FilesCount, &ag.EndpointsCount, &lastSeen, &ag.CreatedAt)
+	if err != nil {
+		return nil, "", err
+	}
+	_ = json.Unmarshal([]byte(wpJSON), &ag.WatchPaths)
+	if lastSeen.Valid {
+		ag.LastSeen = lastSeen.Time
+	}
+	return &ag, agentToken, nil
+}
+
+func (s *Store) GetAgent(id string) (*shared.AgentRecord, error) {
+	row := s.db.QueryRow(`SELECT id, name, os, arch, hostname, ip_address, mode, listen_addr, upstream_url, watch_paths, status, version, cpu_percent, memory_mb, files_count, endpoints_count, last_seen, created_at FROM agents WHERE id = ?`, id)
+	return scanAgentRow(row)
+}
+
+func (s *Store) GetAgentInstallToken(id string) (string, error) {
+	var tok string
+	err := s.db.QueryRow(`SELECT install_token FROM agents WHERE id = ?`, id).Scan(&tok)
+	return tok, err
+}
+
+func scanAgentRow(row interface{ Scan(...any) error }) (*shared.AgentRecord, error) {
+	var ag shared.AgentRecord
+	var wpJSON string
+	var lastSeen sql.NullTime
+	err := row.Scan(&ag.ID, &ag.Name, &ag.OS, &ag.Arch, &ag.Hostname, &ag.IPAddress, &ag.Mode, &ag.ListenAddr, &ag.UpstreamURL, &wpJSON, &ag.Status, &ag.Version, &ag.CPUPercent, &ag.MemoryMB, &ag.FilesCount, &ag.EndpointsCount, &lastSeen, &ag.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(wpJSON), &ag.WatchPaths)
+	if lastSeen.Valid {
+		ag.LastSeen = lastSeen.Time
+		if ag.Status != "pending" && time.Since(ag.LastSeen) > 45*time.Second {
+			ag.Status = "offline"
+		}
+	}
+	return &ag, nil
+}
+
+func (s *Store) ListAgents() ([]shared.AgentRecord, error) {
+	rows, err := s.db.Query(`SELECT id, name, os, arch, hostname, ip_address, mode, listen_addr, upstream_url, watch_paths, status, version, cpu_percent, memory_mb, files_count, endpoints_count, last_seen, created_at FROM agents ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []shared.AgentRecord
+	for rows.Next() {
+		ag, err := scanAgentRow(rows)
+		if err == nil {
+			list = append(list, *ag)
+		}
+	}
+	return list, nil
+}
+
+func (s *Store) DeleteAgent(id string) error {
+	_, err := s.db.Exec(`DELETE FROM agents WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) UpdateAgentConfig(id, mode, listenAddr, upstreamURL string, watchPaths []string) error {
+	wpJSON, _ := json.Marshal(watchPaths)
+	_, err := s.db.Exec(`UPDATE agents SET mode=?, listen_addr=?, upstream_url=?, watch_paths=? WHERE id=?`,
+		mode, listenAddr, upstreamURL, string(wpJSON), id)
+	return err
+}
+
+func (s *Store) TriggerAgentScan(id string) error {
+	_, err := s.db.Exec(`UPDATE agents SET force_scan = 1 WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) RecordHeartbeat(hb shared.HeartbeatRequest) (forceScan bool, err error) {
+	var fs int
+	_ = s.db.QueryRow(`SELECT force_scan FROM agents WHERE id = ?`, hb.AgentID).Scan(&fs)
+	_, err = s.db.Exec(`
+		UPDATE agents
+		SET os=?, arch=?, hostname=?, ip_address=?, version=?, cpu_percent=?, memory_mb=?, status='online', force_scan=0, last_seen=?
+		WHERE id=?`,
+		hb.OS, hb.Arch, hb.Hostname, hb.IPAddress, hb.Version, hb.CPUPercent, hb.MemoryMB, time.Now().UTC(), hb.AgentID,
+	)
+	return fs == 1, err
+}
+
+// Enumeration
+func (s *Store) SaveEnumeration(rep shared.EnumerationReport) error {
+	b, _ := json.Marshal(rep)
+	now := time.Now().UTC()
+	_, err := s.db.Exec(`
+		INSERT INTO enumerations(agent_id, report_json, updated_at) VALUES(?, ?, ?)
+		ON CONFLICT(agent_id) DO UPDATE SET report_json=excluded.report_json, updated_at=excluded.updated_at`,
+		rep.AgentID, string(b), now,
+	)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE agents SET files_count=?, endpoints_count=? WHERE id=?`,
+		rep.TotalFiles, len(rep.APIEndpoints), rep.AgentID)
+	return err
+}
+
+func (s *Store) GetEnumeration(agentID string) (*shared.EnumerationReport, error) {
+	var raw string
+	err := s.db.QueryRow(`SELECT report_json FROM enumerations WHERE agent_id = ?`, agentID).Scan(&raw)
+	if err != nil {
+		return nil, err
+	}
+	var rep shared.EnumerationReport
+	if err := json.Unmarshal([]byte(raw), &rep); err != nil {
+		return nil, err
+	}
+	return &rep, nil
+}
+
+// Findings
+func (s *Store) SaveFinding(f shared.Finding) error {
+	if f.ID == "" {
+		f.ID = "fnd_" + RandomHex(8)
+	}
+	if f.DetectedAt.IsZero() {
+		f.DetectedAt = time.Now().UTC()
+	}
+	if f.Status == "" {
+		f.Status = "open"
+	}
+	// Deduplicate open finding for same agent + file_path + rule_matched
+	var existingID string
+	err := s.db.QueryRow(`SELECT id FROM findings WHERE agent_id=? AND file_path=? AND rule_matched=? AND status='open'`,
+		f.AgentID, f.FilePath, f.RuleMatched).Scan(&existingID)
+	if err == nil && existingID != "" {
+		_, err = s.db.Exec(`UPDATE findings SET file_hash=?, line_number=?, snippet=?, detected_at=? WHERE id=?`,
+			f.FileHash, f.LineNumber, f.Snippet, f.DetectedAt, existingID)
+		return err
+	}
+
+	_, err = s.db.Exec(`
+		INSERT INTO findings(id, agent_id, category, severity, file_path, file_hash, line_number, rule_matched, snippet, ai_analysis, status, detected_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		f.ID, f.AgentID, f.Category, f.Severity, f.FilePath, f.FileHash, f.LineNumber, f.RuleMatched, f.Snippet, f.AIAnalysis, f.Status, f.DetectedAt,
+	)
+	return err
+}
+
+func (s *Store) UpdateFindingAI(id, analysis string) error {
+	_, err := s.db.Exec(`UPDATE findings SET ai_analysis = ? WHERE id = ?`, analysis, id)
+	return err
+}
+
+func (s *Store) UpdateFindingStatus(id, status string) error {
+	_, err := s.db.Exec(`UPDATE findings SET status = ? WHERE id = ?`, status, id)
+	return err
+}
+
+func (s *Store) ListFindings(agentID, category, status string, limit int) ([]shared.Finding, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	q := `SELECT f.id, f.agent_id, COALESCE(a.name, f.agent_id), f.category, f.severity, f.file_path, f.file_hash, f.line_number, f.rule_matched, f.snippet, f.ai_analysis, f.status, f.detected_at
+	      FROM findings f LEFT JOIN agents a ON a.id = f.agent_id WHERE 1=1`
+	var args []any
+	if agentID != "" {
+		q += ` AND f.agent_id = ?`
+		args = append(args, agentID)
+	}
+	if category != "" {
+		q += ` AND f.category = ?`
+		args = append(args, category)
+	}
+	if status != "" {
+		q += ` AND f.status = ?`
+		args = append(args, status)
+	}
+	q += ` ORDER BY f.detected_at DESC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var res []shared.Finding
+	for rows.Next() {
+		var f shared.Finding
+		if err := rows.Scan(&f.ID, &f.AgentID, &f.AgentName, &f.Category, &f.Severity, &f.FilePath, &f.FileHash, &f.LineNumber, &f.RuleMatched, &f.Snippet, &f.AIAnalysis, &f.Status, &f.DetectedAt); err == nil {
+			res = append(res, f)
+		}
+	}
+	return res, nil
+}
+
+// Traffic Events
+func (s *Store) SaveTrafficEvent(ev shared.TrafficEvent) error {
+	if ev.ID == "" {
+		ev.ID = "trf_" + RandomHex(8)
+	}
+	if ev.CreatedAt.IsZero() {
+		ev.CreatedAt = time.Now().UTC()
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO traffic_events(id, agent_id, source_ip, method, path, query, user_agent, headers_sample, body_sample, category, severity, action, rule_id, rule_name, status_code, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ev.ID, ev.AgentID, ev.SourceIP, ev.Method, ev.Path, ev.Query, ev.UserAgent, ev.HeadersSample, ev.BodySample, ev.Category, ev.Severity, ev.Action, ev.RuleID, ev.RuleName, ev.StatusCode, ev.CreatedAt,
+	)
+	if err == nil && ev.RuleID != "" {
+		_, _ = s.db.Exec(`UPDATE waf_rules SET hit_count = hit_count + 1 WHERE id = ?`, ev.RuleID)
+	}
+	return err
+}
+
+func (s *Store) ListTrafficEvents(agentID, category, action string, limit int) ([]shared.TrafficEvent, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	q := `SELECT t.id, t.agent_id, COALESCE(a.name, t.agent_id), t.source_ip, t.method, t.path, t.query, t.user_agent, t.headers_sample, t.body_sample, t.category, t.severity, t.action, t.rule_id, t.rule_name, t.status_code, t.created_at
+	      FROM traffic_events t LEFT JOIN agents a ON a.id = t.agent_id WHERE 1=1`
+	var args []any
+	if agentID != "" {
+		q += ` AND t.agent_id = ?`
+		args = append(args, agentID)
+	}
+	if category != "" {
+		q += ` AND t.category = ?`
+		args = append(args, category)
+	}
+	if action != "" {
+		q += ` AND t.action = ?`
+		args = append(args, action)
+	}
+	q += ` ORDER BY t.created_at DESC LIMIT ?`
+	args = append(args, limit)
+
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var res []shared.TrafficEvent
+	for rows.Next() {
+		var t shared.TrafficEvent
+		if err := rows.Scan(&t.ID, &t.AgentID, &t.AgentName, &t.SourceIP, &t.Method, &t.Path, &t.Query, &t.UserAgent, &t.HeadersSample, &t.BodySample, &t.Category, &t.Severity, &t.Action, &t.RuleID, &t.RuleName, &t.StatusCode, &t.CreatedAt); err == nil {
+			res = append(res, t)
+		}
+	}
+	return res, nil
+}
+
+// WAF Rules
+func (s *Store) UpsertRule(r shared.WAFRule) error {
+	if r.ID == "" {
+		r.ID = "rule_" + RandomHex(8)
+	}
+	if r.CreatedAt.IsZero() {
+		r.CreatedAt = time.Now().UTC()
+	}
+	if r.AgentID == "" {
+		r.AgentID = "*"
+	}
+	isRx := 0
+	if r.IsRegex {
+		isRx = 1
+	}
+	en := 0
+	if r.Enabled {
+		en = 1
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO waf_rules(id, agent_id, name, category, severity, source, target_field, path_prefix, pattern, is_regex, action, enabled, hit_count, reason, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			name=excluded.name, category=excluded.category, severity=excluded.severity, target_field=excluded.target_field,
+			path_prefix=excluded.path_prefix, pattern=excluded.pattern, is_regex=excluded.is_regex, action=excluded.action,
+			enabled=excluded.enabled, reason=excluded.reason`,
+		r.ID, r.AgentID, r.Name, r.Category, r.Severity, r.Source, r.TargetField, r.PathPrefix, r.Pattern, isRx, r.Action, en, r.HitCount, r.Reason, r.CreatedAt,
+	)
+	return err
+}
+
+func (s *Store) ListRules(agentID string, onlyEnabled bool) ([]shared.WAFRule, error) {
+	q := `SELECT id, agent_id, name, category, severity, source, target_field, path_prefix, pattern, is_regex, action, enabled, hit_count, reason, created_at FROM waf_rules WHERE 1=1`
+	var args []any
+	if agentID != "" {
+		q += ` AND (agent_id = '*' OR agent_id = ?)`
+		args = append(args, agentID)
+	}
+	if onlyEnabled {
+		q += ` AND enabled = 1`
+	}
+	q += ` ORDER BY created_at DESC`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []shared.WAFRule
+	for rows.Next() {
+		var r shared.WAFRule
+		var isRx, en int
+		if err := rows.Scan(&r.ID, &r.AgentID, &r.Name, &r.Category, &r.Severity, &r.Source, &r.TargetField, &r.PathPrefix, &r.Pattern, &isRx, &r.Action, &en, &r.HitCount, &r.Reason, &r.CreatedAt); err == nil {
+			r.IsRegex = isRx == 1
+			r.Enabled = en == 1
+			list = append(list, r)
+		}
+	}
+	return list, nil
+}
+
+func (s *Store) ToggleRule(id string, enabled bool) error {
+	en := 0
+	if enabled {
+		en = 1
+	}
+	_, err := s.db.Exec(`UPDATE waf_rules SET enabled = ? WHERE id = ?`, en, id)
+	return err
+}
+
+func (s *Store) DeleteRule(id string) error {
+	_, err := s.db.Exec(`DELETE FROM waf_rules WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) RulesHashForAgent(agentID string) (string, []shared.WAFRule, error) {
+	rules, err := s.ListRules(agentID, true)
+	if err != nil {
+		return "", nil, err
+	}
+	b, _ := json.Marshal(rules)
+	return HashString(string(b))[:16], rules, nil
+}
+
+// Bypass Incidents
+type IncidentRecord struct {
+	shared.BypassIncident
+	AgentName       string `json:"agent_name"`
+	AISummary       string `json:"ai_summary"`
+	GeneratedRuleID string `json:"generated_rule_id"`
+	EngineUsed      string `json:"engine_used"`
+}
+
+func (s *Store) SaveBypassIncident(inc shared.BypassIncident, aiSummary, ruleID, engine string) error {
+	if inc.ID == "" {
+		inc.ID = "inc_" + RandomHex(8)
+	}
+	if inc.DetectedAt.IsZero() {
+		inc.DetectedAt = time.Now().UTC()
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO bypass_incidents(id, agent_id, trigger_type, source_ip, method, path, query, user_agent, headers_sample, body_sample, response_status, response_sample, correlated_file, ai_summary, generated_rule_id, engine_used, detected_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		inc.ID, inc.AgentID, inc.TriggerType, inc.SourceIP, inc.Method, inc.Path, inc.Query, inc.UserAgent, inc.HeadersSample, inc.BodySample, inc.ResponseStatus, inc.ResponseSample, inc.CorrelatedFile, aiSummary, ruleID, engine, inc.DetectedAt,
+	)
+	return err
+}
+
+func (s *Store) ListIncidents(limit int) ([]IncidentRecord, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`
+		SELECT b.id, b.agent_id, COALESCE(a.name, b.agent_id), b.trigger_type, b.source_ip, b.method, b.path, b.query, b.user_agent, b.headers_sample, b.body_sample, b.response_status, b.response_sample, b.correlated_file, b.ai_summary, b.generated_rule_id, b.engine_used, b.detected_at
+		FROM bypass_incidents b LEFT JOIN agents a ON a.id = b.agent_id ORDER BY b.detected_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []IncidentRecord
+	for rows.Next() {
+		var r IncidentRecord
+		if err := rows.Scan(&r.ID, &r.AgentID, &r.AgentName, &r.TriggerType, &r.SourceIP, &r.Method, &r.Path, &r.Query, &r.UserAgent, &r.HeadersSample, &r.BodySample, &r.ResponseStatus, &r.ResponseSample, &r.CorrelatedFile, &r.AISummary, &r.GeneratedRuleID, &r.EngineUsed, &r.DetectedAt); err == nil {
+			list = append(list, r)
+		}
+	}
+	return list, nil
+}
+
+// Notifications
+func (s *Store) SaveNotification(n shared.NotificationEvent) error {
+	if n.ID == "" {
+		n.ID = "ntf_" + RandomHex(6)
+	}
+	if n.CreatedAt.IsZero() {
+		n.CreatedAt = time.Now().UTC()
+	}
+	_, err := s.db.Exec(`
+		INSERT INTO notifications(id, type, severity, agent_id, agent_name, title, message, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Type, n.Severity, n.AgentID, n.AgentName, n.Title, n.Message, n.CreatedAt,
+	)
+	return err
+}
+
+func (s *Store) ListNotifications(limit int) ([]shared.NotificationEvent, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	rows, err := s.db.Query(`SELECT id, type, severity, agent_id, agent_name, title, message, created_at FROM notifications ORDER BY created_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []shared.NotificationEvent
+	for rows.Next() {
+		var n shared.NotificationEvent
+		if err := rows.Scan(&n.ID, &n.Type, &n.Severity, &n.AgentID, &n.AgentName, &n.Title, &n.Message, &n.CreatedAt); err == nil {
+			list = append(list, n)
+		}
+	}
+	return list, nil
+}
+
+// Analytics & Infographics
+type AnalyticsResponse struct {
+	Granularity string           `json:"granularity"`
+	KPI         AnalyticsKPI     `json:"kpi"`
+	TimeSeries  []TimeBucket     `json:"time_series"`
+	ByCategory  []CategoryMetric `json:"by_category"`
+	ByAgent     []AgentMetric    `json:"by_agent"`
+}
+
+type AnalyticsKPI struct {
+	TotalAgents    int `json:"total_agents"`
+	OnlineAgents   int `json:"online_agents"`
+	OfflineAgents  int `json:"offline_agents"`
+	OpenFindings   int `json:"open_findings"`
+	TotalBlocked   int `json:"total_blocked"`
+	HardeningRules int `json:"hardening_rules"`
+	TotalIncidents int `json:"total_incidents"`
+}
+
+type TimeBucket struct {
+	Bucket   string `json:"bucket"`
+	Findings int    `json:"findings"`
+	Blocked  int    `json:"blocked"`
+	Hardened int    `json:"hardened"`
+}
+
+type CategoryMetric struct {
+	Category string `json:"category"`
+	Source   string `json:"source"` // "finding" or "traffic"
+	Count    int    `json:"count"`
+}
+
+type AgentMetric struct {
+	AgentID        string  `json:"agent_id"`
+	Name           string  `json:"name"`
+	OS             string  `json:"os"`
+	Status         string  `json:"status"`
+	OpenFindings   int     `json:"open_findings"`
+	BlockedTraffic int     `json:"blocked_traffic"`
+	HardenedRules  int     `json:"hardened_rules"`
+	CPUPercent     float64 `json:"cpu_percent"`
+	MemoryMB       float64 `json:"memory_mb"`
+}
+
+func (s *Store) GetAnalytics(granularity, agentID string) (*AnalyticsResponse, error) {
+	if granularity != "hour" && granularity != "day" && granularity != "month" && granularity != "year" {
+		granularity = "day"
+	}
+
+	resp := &AnalyticsResponse{Granularity: granularity}
+
+	// Agent KPIs
+	agents, _ := s.ListAgents()
+	resp.KPI.TotalAgents = len(agents)
+	for _, ag := range agents {
+		if ag.Status == "online" {
+			resp.KPI.OnlineAgents++
+		} else {
+			resp.KPI.OfflineAgents++
+		}
+	}
+
+	agentFilterF := ""
+	agentFilterT := ""
+	agentFilterB := ""
+	var args []any
+	if agentID != "" {
+		agentFilterF = " AND agent_id = ?"
+		agentFilterT = " AND agent_id = ?"
+		agentFilterB = " AND agent_id = ?"
+		args = append(args, agentID)
+	}
+
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM findings WHERE status='open'`+agentFilterF, args...).Scan(&resp.KPI.OpenFindings)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM traffic_events WHERE action IN ('blocked','hardened')`+agentFilterT, args...).Scan(&resp.KPI.TotalBlocked)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM waf_rules WHERE source='ai_self_hardening' AND enabled=1`).Scan(&resp.KPI.HardeningRules)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM bypass_incidents WHERE 1=1`+agentFilterB, args...).Scan(&resp.KPI.TotalIncidents)
+
+	// Time series grouping
+	var sqliteFmt, sinceModifier string
+	switch granularity {
+	case "hour":
+		sqliteFmt = "%Y-%m-%d %H:00"
+		sinceModifier = "-24 hours"
+	case "day":
+		sqliteFmt = "%Y-%m-%d"
+		sinceModifier = "-30 days"
+	case "month":
+		sqliteFmt = "%Y-%m"
+		sinceModifier = "-12 months"
+	case "year":
+		sqliteFmt = "%Y"
+		sinceModifier = "-5 years"
+	}
+
+	buckets := map[string]*TimeBucket{}
+	ensureBucket := func(k string) *TimeBucket {
+		if b, ok := buckets[k]; ok {
+			return b
+		}
+		b := &TimeBucket{Bucket: k}
+		buckets[k] = b
+		return b
+	}
+
+	// Pre-populate continuous time buckets for clean chart display
+	now := time.Now().UTC()
+	var orderedKeys []string
+	switch granularity {
+	case "hour":
+		for i := 23; i >= 0; i-- {
+			k := now.Add(-time.Duration(i) * time.Hour).Format("2006-01-02 15:00")
+			orderedKeys = append(orderedKeys, k)
+			ensureBucket(k)
+		}
+	case "day":
+		for i := 29; i >= 0; i-- {
+			k := now.AddDate(0, 0, -i).Format("2006-01-02")
+			orderedKeys = append(orderedKeys, k)
+			ensureBucket(k)
+		}
+	case "month":
+		for i := 11; i >= 0; i-- {
+			k := now.AddDate(0, -i, 0).Format("2006-01")
+			orderedKeys = append(orderedKeys, k)
+			ensureBucket(k)
+		}
+	case "year":
+		for i := 4; i >= 0; i-- {
+			k := now.AddDate(-i, 0, 0).Format("2006")
+			orderedKeys = append(orderedKeys, k)
+			ensureBucket(k)
+		}
+	}
+
+	querySeries := func(table, timeCol, extraWhere string, setter func(*TimeBucket, int)) {
+		q := fmt.Sprintf(`SELECT strftime('%s', %s) AS b, COUNT(*) FROM %s WHERE %s >= datetime('now', '%s') %s GROUP BY b`,
+			sqliteFmt, timeCol, table, timeCol, sinceModifier, extraWhere)
+		rows, err := s.db.Query(q, args...)
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k string
+			var c int
+			if err := rows.Scan(&k, &c); err == nil {
+				setter(ensureBucket(k), c)
+			}
+		}
+	}
+
+	querySeries("findings", "detected_at", agentFilterF, func(b *TimeBucket, c int) { b.Findings = c })
+	querySeries("traffic_events", "created_at", "AND action IN ('blocked','hardened')"+agentFilterT, func(b *TimeBucket, c int) { b.Blocked = c })
+	querySeries("bypass_incidents", "detected_at", agentFilterB, func(b *TimeBucket, c int) { b.Hardened = c })
+
+	for _, k := range orderedKeys {
+		resp.TimeSeries = append(resp.TimeSeries, *buckets[k])
+	}
+
+	// Category Breakdown (Findings + Traffic)
+	fCatRows, err := s.db.Query(`SELECT category, COUNT(*) FROM findings WHERE detected_at >= datetime('now', '`+sinceModifier+`')`+agentFilterF+` GROUP BY category ORDER BY COUNT(*) DESC`, args...)
+	if err == nil {
+		defer fCatRows.Close()
+		for fCatRows.Next() {
+			var m CategoryMetric
+			m.Source = "finding"
+			if err := fCatRows.Scan(&m.Category, &m.Count); err == nil {
+				resp.ByCategory = append(resp.ByCategory, m)
+			}
+		}
+	}
+	tCatRows, err := s.db.Query(`SELECT category, COUNT(*) FROM traffic_events WHERE created_at >= datetime('now', '`+sinceModifier+`')`+agentFilterT+` GROUP BY category ORDER BY COUNT(*) DESC`, args...)
+	if err == nil {
+		defer tCatRows.Close()
+		for tCatRows.Next() {
+			var m CategoryMetric
+			m.Source = "traffic"
+			if err := tCatRows.Scan(&m.Category, &m.Count); err == nil {
+				resp.ByCategory = append(resp.ByCategory, m)
+			}
+		}
+	}
+
+	// Per-Agent Breakdown
+	for _, ag := range agents {
+		am := AgentMetric{
+			AgentID:    ag.ID,
+			Name:       ag.Name,
+			OS:         ag.OS,
+			Status:     ag.Status,
+			CPUPercent: ag.CPUPercent,
+			MemoryMB:   ag.MemoryMB,
+		}
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM findings WHERE agent_id=? AND status='open'`, ag.ID).Scan(&am.OpenFindings)
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM traffic_events WHERE agent_id=? AND action IN ('blocked','hardened')`, ag.ID).Scan(&am.BlockedTraffic)
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM waf_rules WHERE source='ai_self_hardening' AND (agent_id=? OR agent_id='*') AND enabled=1`, ag.ID).Scan(&am.HardenedRules)
+		resp.ByAgent = append(resp.ByAgent, am)
+	}
+
+	return resp, nil
+}

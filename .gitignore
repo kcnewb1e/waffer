@@ -1,0 +1,20 @@
+# Compiled binaries & build artifacts
+/dist/
+waffer-master
+waffer-agent*
+*.exe
+
+# Runtime data, SQLite DB & environment secrets
+/data/
+*.db
+*.db-wal
+*.db-shm
+.env
+agent.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

@@ -1,0 +1,18 @@
+services:
+  waffer-master:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: waffer-master
+    restart: unless-stopped
+    ports:
+      - "${WAFFER_PORT:-9090}:9090"
+    environment:
+      WAFFER_LISTEN: ":9090"
+      WAFFER_DATA_DIR: "/app/data"
+      WAFFER_DOWNLOADS_DIR: "/app/downloads"
+      WAFFER_PUBLIC_URL: "${WAFFER_PUBLIC_URL:-}"
+      WAFFER_ADMIN_PASS: "${WAFFER_ADMIN_PASS:-}"
+      WAFFER_SESSION_SECRET: "${WAFFER_SESSION_SECRET:-}"
+    volumes:
+      - ./data:/app/data
