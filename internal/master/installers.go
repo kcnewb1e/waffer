@@ -11,16 +11,19 @@ import (
 // BuildLinuxInstaller creates a one-command bash installer scoped to a single unique Agent.
 func BuildLinuxInstaller(masterURL string, agent *shared.AgentRecord, agentToken string) string {
 	cfg := shared.AgentConfig{
-		AgentID:       agent.ID,
-		AgentToken:    agentToken,
-		MasterURL:     strings.TrimRight(masterURL, "/"),
-		Mode:          agent.Mode,
-		ListenAddr:    agent.ListenAddr,
-		UpstreamURL:   agent.UpstreamURL,
-		WatchPaths:    agent.WatchPaths,
-		ScanIntervalS: 300,
-		MaxScanKB:     2048,
-		ScanWorkers:   2,
+		AgentID:           agent.ID,
+		AgentToken:        agentToken,
+		MasterURL:         strings.TrimRight(masterURL, "/"),
+		Mode:              agent.Mode,
+		ListenAddr:        agent.ListenAddr,
+		UpstreamURL:       agent.UpstreamURL,
+		WatchPaths:        agent.WatchPaths,
+		EnableSensor:      agent.Mode == "auto" || agent.Mode == "monitor",
+		EnableLogWatch:    agent.Mode == "auto" || agent.Mode == "monitor",
+		EnableFirewallBan: false,
+		ScanIntervalS:     300,
+		MaxScanKB:         2048,
+		ScanWorkers:       2,
 	}
 	cfgJSON, _ := json.MarshalIndent(cfg, "", "  ")
 
@@ -96,16 +99,19 @@ echo "[OK] Waffer Agent %s (%s) terhubung ke $MASTER_URL"
 // BuildWindowsInstaller creates a one-line PowerShell installer scoped to a single unique Agent.
 func BuildWindowsInstaller(masterURL string, agent *shared.AgentRecord, agentToken string) string {
 	cfg := shared.AgentConfig{
-		AgentID:       agent.ID,
-		AgentToken:    agentToken,
-		MasterURL:     strings.TrimRight(masterURL, "/"),
-		Mode:          agent.Mode,
-		ListenAddr:    agent.ListenAddr,
-		UpstreamURL:   agent.UpstreamURL,
-		WatchPaths:    agent.WatchPaths,
-		ScanIntervalS: 300,
-		MaxScanKB:     2048,
-		ScanWorkers:   2,
+		AgentID:           agent.ID,
+		AgentToken:        agentToken,
+		MasterURL:         strings.TrimRight(masterURL, "/"),
+		Mode:              agent.Mode,
+		ListenAddr:        agent.ListenAddr,
+		UpstreamURL:       agent.UpstreamURL,
+		WatchPaths:        agent.WatchPaths,
+		EnableSensor:      agent.Mode == "auto" || agent.Mode == "monitor",
+		EnableLogWatch:    agent.Mode == "auto" || agent.Mode == "monitor",
+		EnableFirewallBan: false,
+		ScanIntervalS:     300,
+		MaxScanKB:         2048,
+		ScanWorkers:       2,
 	}
 	cfgJSON, _ := json.MarshalIndent(cfg, "", "  ")
 

@@ -4,17 +4,32 @@ import "time"
 
 // AgentConfig holds runtime configuration synced from Master or local config file.
 type AgentConfig struct {
-	AgentID       string   `json:"agent_id"`
-	AgentToken    string   `json:"agent_token"`
-	MasterURL     string   `json:"master_url"`
-	Mode          string   `json:"mode"`           // "proxy", "monitor", "log"
-	ListenAddr    string   `json:"listen_addr"`    // e.g. ":8080"
-	UpstreamURL   string   `json:"upstream_url"`   // e.g. "http://127.0.0.1:3000"
-	WatchPaths    []string `json:"watch_paths"`    // Webroot / API directories
-	LogPaths      []string `json:"log_paths"`      // Optional access log paths
-	ScanIntervalS int      `json:"scan_interval_s"`
-	MaxScanKB     int      `json:"max_scan_kb"`
-	ScanWorkers   int      `json:"scan_workers"`
+	AgentID           string   `json:"agent_id"`
+	AgentToken        string   `json:"agent_token"`
+	MasterURL         string   `json:"master_url"`
+	Mode              string   `json:"mode"` // "auto", "proxy", "monitor"
+	ListenAddr        string   `json:"listen_addr"`
+	UpstreamURL       string   `json:"upstream_url"`
+	WatchPaths        []string `json:"watch_paths"`
+	LogPaths          []string `json:"log_paths"`
+	SensorSocket      string   `json:"sensor_socket"`
+	EnableSensor      bool     `json:"enable_sensor"`
+	EnableLogWatch    bool     `json:"enable_log_watch"`
+	EnableFirewallBan bool     `json:"enable_firewall_ban"`
+	ScanIntervalS     int      `json:"scan_interval_s"`
+	MaxScanKB         int      `json:"max_scan_kb"`
+	ScanWorkers       int      `json:"scan_workers"`
+}
+
+// CoverageStatus reports which protection layers are active on an Agent.
+type CoverageStatus struct {
+	LogWatcher  bool     `json:"log_watcher"`
+	LogPaths    []string `json:"log_paths,omitempty"`
+	PHPSensor   bool     `json:"php_sensor"`
+	PHPPools    []string `json:"php_pools,omitempty"`
+	FileScanner bool     `json:"file_scanner"`
+	InlineProxy bool     `json:"inline_proxy"`
+	FirewallBan bool     `json:"firewall_ban"`
 }
 
 // AgentRegistration is returned by Master when creating an agent.
@@ -75,6 +90,7 @@ type EnumerationReport struct {
 	APIEndpoints []EndpointInfo `json:"api_endpoints"`
 	TotalFiles   int            `json:"total_files"`
 	SampleFiles  []string       `json:"sample_files"`
+	Coverage     CoverageStatus `json:"coverage"`
 }
 
 type PortInfo struct {

@@ -343,10 +343,11 @@
         <input id="ag-name" placeholder="misal: web-toko-prod" />
         <label>Mode Proteksi</label>
         <select id="ag-mode">
-          <option value="proxy">Inline Reverse Proxy WAF (Rekomendasi: blokir + self-harden instan)</option>
-          <option value="monitor">Monitor Only (Scan file + deteksi trafik tanpa blokir)</option>
+          <option value="auto" selected>Zero-Config Comprehensive (PHP Sensor + Log Watcher + Scanner)</option>
+          <option value="monitor">Monitor Only (Semua Sensor Aktif Tanpa Blokir)</option>
+          <option value="proxy">Inline Reverse Proxy WAF (Port Redirect untuk Node/Go/Docker)</option>
         </select>
-        <div class="grid-2-tight">
+        <div id="ag-proxy-fields" class="grid-2-tight hidden">
           <div>
             <label>Listen Port WAF</label>
             <input id="ag-listen" value=":8080" />
@@ -356,8 +357,8 @@
             <input id="ag-upstream" value="http://127.0.0.1:80" />
           </div>
         </div>
-        <label>Folder Webroot / API (pisahkan koma)</label>
-        <input id="ag-paths" value="/var/www/html" placeholder="/var/www/html atau C:\inetpub\wwwroot" />
+        <label>Folder Webroot / API (opsional, otomatis dideteksi jika kosong)</label>
+        <input id="ag-paths" value="" placeholder="Kosongkan untuk auto-detect atau isi misal /var/www/cawantua.net/public" />
         <button class="btn btn-primary" id="btn-submit-agent">Buat Agent &amp; Generate Installer</button>
       </div>
       <div id="agent-install-result" class="hidden form-stack">

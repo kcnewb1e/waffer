@@ -1,10 +1,14 @@
 package agent
 
 import (
+	"bufio"
+	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -184,5 +188,151 @@ func TestWAFSelfHardeningEndToEnd(t *testing.T) {
 	_ = resp3.Body.Close()
 	if resp3.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected closing-script XSS payload to be blocked (403), got %d", resp3.StatusCode)
+	}
+}
+
+func TestSensorBlocksMaliciousPOSTAndWebshellUpload(t *testing.T) {
+	engine := NewRuleEngine()
+	engine.UpdateRules("h1", []shared.WAFRule{
+		{
+			ID: "r_sqli", Name: "SQLi", Category: "sqli", Severity: "high",
+			TargetField: "any", Pattern: `(?i)union\s+select`, IsRegex: true, Action: "block", Enabled: true,
+		},
+		{
+			ID: "r_rce", Name: "PHP Eval", Category: "rce", Severity: "critical",
+			TargetField: "any", Pattern: `(?i)eval\s*\(\s*base64_decode`, IsRegex: true, Action: "block", Enabled: true,
+		},
+	})
+
+	var trafficCount int32
+	ins := NewInspector("agt_s", "auto", engine, func(ev shared.TrafficEvent) {
+		atomic.AddInt32(&trafficCount, 1)
+	}, nil, nil)
+
+	endpoint := filepath.Join(t.TempDir(), "sensor.sock")
+	if runtime.GOOS == "windows" {
+		endpoint = "127.0.0.1:29876"
+	}
+	srv := NewSensorServer(endpoint, ins)
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+
+	if err := srv.Start(stopCh); err != nil {
+		t.Fatal(err)
+	}
+
+	sendMsg := func(msg sensorMessage) sensorReply {
+		network := "unix"
+		if strings.Contains(srv.Endpoint(), ":") && !strings.HasPrefix(srv.Endpoint(), "/") {
+			network = "tcp"
+		}
+		conn, err := net.DialTimeout(network, srv.Endpoint(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		b, _ := json.Marshal(msg)
+		_, _ = conn.Write(append(b, '\n'))
+		sc := bufio.NewScanner(conn)
+		if !sc.Scan() {
+			t.Fatal("no reply from sensor server")
+		}
+		var rep sensorReply
+		if err := json.Unmarshal(sc.Bytes(), &rep); err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+
+	// 1. Clean GET -> allow
+	repClean := sendMsg(sensorMessage{Phase: "pre", ReqID: "r1", IP: "198.51.100.1", Method: "GET", URI: "/hello-world/"})
+	if repClean.Action != "allow" {
+		t.Fatalf("expected clean GET allowed, got %+v", repClean)
+	}
+
+	// 2. Malicious POST body -> block on first attempt!
+	repPOST := sendMsg(sensorMessage{Phase: "pre", ReqID: "r2", IP: "198.51.100.2", Method: "POST", URI: "/wp-login.php", Body: "user=admin' UNION SELECT 1,2--"})
+	if repPOST.Action != "block" || repPOST.Category != "sqli" {
+		t.Fatalf("expected SQLi POST blocked, got %+v", repPOST)
+	}
+
+	// 3. Malicious webshell upload -> block on first attempt!
+	repUpload := sendMsg(sensorMessage{
+		Phase: "pre", ReqID: "r3", IP: "198.51.100.3", Method: "POST", URI: "/wp-admin/async-upload.php",
+		Files: "file=avatar.php;head=<?php eval(base64_decode($_POST['cmd'])); ?>",
+	})
+	if repUpload.Action != "block" || repUpload.Category != "rce" {
+		t.Fatalf("expected webshell upload blocked, got %+v", repUpload)
+	}
+	if atomic.LoadInt32(&trafficCount) != 2 {
+		t.Fatalf("expected 2 blocked traffic events, got %d", trafficCount)
+	}
+}
+
+func TestInspectorReflectedXSSSelfHardeningAndLogWatcher(t *testing.T) {
+	engine := NewRuleEngine()
+	var reflectedTriggered int32
+	var logTraffic int32
+
+	ins := NewInspector("agt_r", "auto", engine,
+		func(ev shared.TrafficEvent) {
+			atomic.AddInt32(&logTraffic, 1)
+		},
+		func(inc shared.BypassIncident) {
+			if inc.TriggerType == "reflected_payload" {
+				atomic.AddInt32(&reflectedTriggered, 1)
+			}
+		},
+		nil,
+	)
+
+	// Simulate an unblocked novel XSS vector reflected unescaped in HTML 200 OK
+	rr := RecentRequest{
+		ReqID:    "xss_1",
+		SourceIP: "203.0.113.9",
+		Method:   "GET",
+		Path:     "/",
+		Query:    "s=<svg onload=alert(1)>",
+	}
+	ins.EvaluatePostResponse(rr, 200, "text/html; charset=utf-8", `<html><body>Search: <svg onload=alert(1)></body></html>`)
+	if atomic.LoadInt32(&reflectedTriggered) != 1 {
+		t.Fatalf("expected reflected_payload incident to fire, got %d", reflectedTriggered)
+	}
+
+	// Test LogWatcher tailing an access log line matching a rule
+	engine.AddRuleImmediate(shared.WAFRule{
+		ID: "r_lfi", Name: "LFI", Category: "lfi", Severity: "high",
+		TargetField: "any", Pattern: `/etc/passwd`, IsRegex: false, Action: "block", Enabled: true,
+	})
+	logFile := filepath.Join(t.TempDir(), "access.log")
+	_ = os.WriteFile(logFile, []byte(""), 0644)
+
+	lw := NewLogWatcher([]string{logFile}, ins)
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+	lw.Start(stopCh)
+
+	time.Sleep(100 * time.Millisecond)
+	f, err := os.OpenFile(logFile, os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`203.0.113.55 - - [08/Dec/2026:20:00:00 +0700] "GET /?file=../../etc/passwd HTTP/1.1" 200 1234 "-" "curl/8.0"` + "\n")
+	_ = f.Close()
+
+	for i := 0; i < 20; i++ {
+		if atomic.LoadInt32(&logTraffic) >= 1 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if atomic.LoadInt32(&logTraffic) < 1 {
+		t.Fatalf("expected LogWatcher to detect LFI line, got %d events", logTraffic)
+	}
+
+	// Verify FirewallBlocker safety rules
+	fb := NewFirewallBlocker(true)
+	if fb.isSafeBanTarget("127.0.0.1") || fb.isSafeBanTarget("192.168.1.10") || !fb.isSafeBanTarget("203.0.113.55") {
+		t.Fatal("unexpected FirewallBlocker IP safety result")
 	}
 }

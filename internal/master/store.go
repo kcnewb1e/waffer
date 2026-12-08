@@ -314,12 +314,12 @@ func (s *Store) CreateAgent(p CreateAgentParams) (*CreatedAgentBundle, error) {
 		return nil, errors.New("agent name is required")
 	}
 	if p.Mode == "" {
-		p.Mode = "proxy"
+		p.Mode = "auto"
 	}
-	if p.ListenAddr == "" {
+	if p.ListenAddr == "" && p.Mode == "proxy" {
 		p.ListenAddr = ":8080"
 	}
-	if p.UpstreamURL == "" {
+	if p.UpstreamURL == "" && p.Mode == "proxy" {
 		p.UpstreamURL = "http://127.0.0.1:80"
 	}
 	if len(p.WatchPaths) == 0 {

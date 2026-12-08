@@ -17,14 +17,21 @@ import (
 	"github.com/waffer/waffer/internal/shared"
 )
 
-const AgentVersion = "0.1.0"
+const AgentVersion = "0.2.0"
 
 type Runner struct {
-	cfg     shared.AgentConfig
-	httpCli *http.Client
-	engine  *RuleEngine
-	scanner *Scanner
-	proxy   *ProxyWAF
+	cfg        shared.AgentConfig
+	httpCli    *http.Client
+	engine     *RuleEngine
+	scanner    *Scanner
+	inspector  *Inspector
+	firewall   *FirewallBlocker
+	proxy      *ProxyWAF
+	sensorSrv  *SensorServer
+	logWatcher *LogWatcher
+
+	sensorHash string
+	coverage   shared.CoverageStatus
 
 	mu          sync.Mutex
 	trafficBuf  []shared.TrafficEvent
@@ -36,38 +43,75 @@ func NewRunner(cfg shared.AgentConfig) (*Runner, error) {
 	if cfg.ScanIntervalS <= 0 {
 		cfg.ScanIntervalS = 300
 	}
+	if cfg.Mode == "" {
+		cfg.Mode = "auto"
+	}
+
+	disc := DiscoverHost(cfg.WatchPaths, cfg.LogPaths)
+	if len(disc.Webroots) > 0 {
+		cfg.WatchPaths = disc.Webroots
+	}
+	if len(disc.LogPaths) > 0 {
+		cfg.LogPaths = disc.LogPaths
+	}
+
 	engine := NewRuleEngine()
 	scanner := NewScanner(cfg.MaxScanKB, cfg.ScanWorkers)
+	fw := NewFirewallBlocker(cfg.EnableFirewallBan && cfg.Mode != "monitor")
 
 	r := &Runner{
 		cfg:        cfg,
 		httpCli:    &http.Client{Timeout: 15 * time.Second},
 		engine:     engine,
 		scanner:    scanner,
+		firewall:   fw,
 		observedEP: make(map[string]shared.EndpointInfo),
+		coverage: shared.CoverageStatus{
+			FileScanner: true,
+			FirewallBan: cfg.EnableFirewallBan && cfg.Mode != "monitor",
+		},
 	}
 
-	if cfg.UpstreamURL != "" && cfg.ListenAddr != "" {
-		pw, err := NewProxyWAF(
-			cfg.AgentID,
-			cfg.Mode,
-			cfg.UpstreamURL,
-			engine,
-			r.enqueueTraffic,
-			r.reportIncidentAsync,
-			r.recordObservedEndpoint,
-		)
+	r.inspector = NewInspector(
+		cfg.AgentID,
+		cfg.Mode,
+		engine,
+		r.enqueueTraffic,
+		r.reportIncidentAsync,
+		r.recordObservedEndpoint,
+	)
+	r.inspector.SetOffenseHook(fw.RecordOffense)
+
+	// Inline Reverse Proxy (for explicit proxy mode or non-PHP apps with ListenAddr+UpstreamURL)
+	if cfg.Mode == "proxy" && cfg.UpstreamURL != "" && cfg.ListenAddr != "" {
+		pw, err := NewProxyWAFWithInspector(r.inspector, cfg.UpstreamURL)
 		if err != nil {
 			return nil, fmt.Errorf("init proxy waf: %w", err)
 		}
 		r.proxy = pw
+		r.coverage.InlineProxy = true
+	}
+
+	// Zero-Config PHP Runtime Sensor (inspects POST body, file uploads, and response leaks/XSS)
+	if cfg.EnableSensor || cfg.Mode == "auto" || cfg.Mode == "monitor" {
+		r.sensorSrv = NewSensorServer(cfg.SensorSocket, r.inspector)
+		if disc.HasPHP {
+			r.coverage.PHPPools = disc.PHPPools
+		}
+	}
+
+	// Zero-Config Access Log Watcher
+	if (cfg.EnableLogWatch || cfg.Mode == "auto" || cfg.Mode == "monitor") && len(cfg.LogPaths) > 0 {
+		r.logWatcher = NewLogWatcher(cfg.LogPaths, r.inspector)
+		r.coverage.LogWatcher = true
+		r.coverage.LogPaths = cfg.LogPaths
 	}
 
 	return r, nil
 }
 
 func (r *Runner) Start(stopCh <-chan struct{}) {
-	// 1. Start Reverse Proxy WAF if configured
+	// 1. Start Reverse Proxy WAF if configured in proxy mode
 	if r.proxy != nil && r.cfg.ListenAddr != "" {
 		srv := &http.Server{
 			Addr:              r.cfg.ListenAddr,
@@ -82,19 +126,48 @@ func (r *Runner) Start(stopCh <-chan struct{}) {
 		}()
 	}
 
-	// 2. Initial Heartbeat & Sync Rules
+	// 2. Start PHP Runtime Sensor IPC + provision waffer-sensor.php into detected PHP webroots
+	if r.sensorSrv != nil {
+		if err := r.sensorSrv.Start(stopCh); err != nil {
+			log.Printf("[sensor] IPC listen warning: %v", err)
+		} else {
+			log.Printf("[sensor] IPC listening on %s", r.sensorSrv.Endpoint())
+			hash, activated, err := ProvisionPHPSensor(r.sensorSrv.Endpoint(), r.cfg.WatchPaths)
+			if err != nil {
+				log.Printf("[sensor] PHP provision warning: %v", err)
+			} else if hash != "" {
+				r.sensorHash = hash
+				// Mark PHPSensor active if any webroot has PHP
+				for _, wp := range r.cfg.WatchPaths {
+					if looksLikePHPWebroot(wp) {
+						r.coverage.PHPSensor = true
+						break
+					}
+				}
+				if activated {
+					log.Printf("[sensor] PHP runtime sensor activated across detected PHP webroots")
+				}
+			}
+		}
+	}
+
+	// 3. Start Access Log Watcher if logs discovered
+	if r.logWatcher != nil {
+		r.logWatcher.Start(stopCh)
+		log.Printf("[logwatch] tailing %d access log(s): %v", len(r.cfg.LogPaths), r.cfg.LogPaths)
+	}
+
+	// 4. Initial Heartbeat & Sync Rules
 	r.doHeartbeat()
 
-	// 3. Initial Enumerate & Fast Scan
+	// 5. Initial Enumerate & Fast Scan
 	go r.runFullScan()
 
-	// 4. Real-time File Watcher
+	// 6. Real-time File Watcher
 	if err := r.scanner.StartWatcher(stopCh, r.cfg.AgentID, r.cfg.WatchPaths, func(filePath string, findings []shared.Finding) {
 		log.Printf("[watcher] suspicious file activity: %s (%d findings)", filePath, len(findings))
 		_ = r.postJSON("/api/agent/findings", findings, nil)
-		if r.proxy != nil {
-			r.proxy.CorrelateFileDrop(filePath)
-		}
+		r.inspector.CorrelateFileDrop(filePath)
 	}); err != nil {
 		log.Printf("[agent] watcher warning: %v", err)
 	}
@@ -102,9 +175,11 @@ func (r *Runner) Start(stopCh <-chan struct{}) {
 	hbTicker := time.NewTicker(4 * time.Second)
 	flushTicker := time.NewTicker(3 * time.Second)
 	scanTicker := time.NewTicker(time.Duration(r.cfg.ScanIntervalS) * time.Second)
+	integrityTicker := time.NewTicker(30 * time.Second)
 	defer hbTicker.Stop()
 	defer flushTicker.Stop()
 	defer scanTicker.Stop()
+	defer integrityTicker.Stop()
 
 	for {
 		select {
@@ -119,6 +194,13 @@ func (r *Runner) Start(stopCh <-chan struct{}) {
 			r.flushTraffic()
 		case <-scanTicker.C:
 			go r.runFullScan()
+		case <-integrityTicker.C:
+			if r.coverage.PHPSensor && r.sensorSrv != nil && r.sensorHash != "" {
+				if f := VerifyPHPSensorIntegrity(r.cfg.AgentID, r.sensorSrv.Endpoint(), r.sensorHash); f != nil {
+					log.Printf("[sensor] tamper detected on %s! Restored.", f.FilePath)
+					_ = r.postJSON("/api/agent/findings", []shared.Finding{*f}, nil)
+				}
+			}
 		}
 	}
 }
@@ -146,11 +228,29 @@ func (r *Runner) doHeartbeat() (forceScan bool) {
 		r.engine.UpdateRules(resp.RulesHash, resp.Rules)
 		log.Printf("[agent] synced %d WAF rules (hash: %s)", len(resp.Rules), resp.RulesHash)
 	}
-	if resp.AgentMode != "" && r.proxy != nil {
-		r.proxy.SetMode(resp.AgentMode)
+	if resp.AgentMode != "" {
+		r.inspector.SetMode(resp.AgentMode)
+		r.firewall.SetEnabled(r.cfg.EnableFirewallBan && resp.AgentMode != "monitor")
+		r.coverage.FirewallBan = r.cfg.EnableFirewallBan && resp.AgentMode != "monitor"
 	}
 	if len(resp.WatchPaths) > 0 {
-		r.cfg.WatchPaths = resp.WatchPaths
+		// Merge explicit watch paths with auto-discovered valid paths
+		merged := map[string]bool{}
+		for _, p := range r.cfg.WatchPaths {
+			merged[p] = true
+		}
+		for _, p := range resp.WatchPaths {
+			if _, err := os.Stat(p); err == nil {
+				merged[p] = true
+			}
+		}
+		var list []string
+		for p := range merged {
+			list = append(list, p)
+		}
+		if len(list) > 0 {
+			r.cfg.WatchPaths = list
+		}
 	}
 	return resp.ForceScan
 }
@@ -164,11 +264,13 @@ func (r *Runner) runFullScan() {
 	r.endpointsMu.Unlock()
 
 	rep, findings := r.scanner.EnumerateAndScan(r.cfg.AgentID, r.cfg.WatchPaths, eps)
+	rep.Coverage = r.coverage
 	_ = r.postJSON("/api/agent/enumeration", rep, nil)
 	if len(findings) > 0 {
 		_ = r.postJSON("/api/agent/findings", findings, nil)
 	}
-	log.Printf("[scanner] scan complete: %d files, %d endpoints, %d findings", rep.TotalFiles, len(rep.APIEndpoints), len(findings))
+	log.Printf("[scanner] scan complete: %d files, %d endpoints, %d findings (php_sensor=%v, log_watch=%v)",
+		rep.TotalFiles, len(rep.APIEndpoints), len(findings), r.coverage.PHPSensor, r.coverage.LogWatcher)
 }
 
 func (r *Runner) enqueueTraffic(ev shared.TrafficEvent) {

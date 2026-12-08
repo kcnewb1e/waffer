@@ -307,7 +307,7 @@ async function loadAgentsView() {
         </div>
         <span class="pill pill-${esc(a.status)}">${esc(a.status)}</span>
       </div>
-      <div class="small muted">Mode: <strong>${esc(a.mode)}</strong> (${esc(a.listen_addr)} -> ${esc(a.upstream_url)})</div>
+      <div class="small muted">Mode: <strong>${esc(a.mode)}</strong>${a.mode === 'proxy' && a.listen_addr ? ` (${esc(a.listen_addr)} -> ${esc(a.upstream_url)})` : ' (Zero-Config Auto)'}</div>
       <div class="small muted">Files: ${a.files_count} | API Endpoints: ${a.endpoints_count} | Last seen: ${fmtTime(a.last_seen)}</div>
       <div class="btn-row">
         <button class="btn btn-primary small" onclick="openAgentDetail('${esc(a.id)}')">Detail &amp; Installer</button>
@@ -338,10 +338,26 @@ window.openAgentDetail = async (id) => {
   $('detail-title').textContent = `Agent: ${a.name} (${a.id})`;
 
   let enumHtml = '<div class="muted small">Belum ada data enumerasi dari agent.</div>';
+  let covHtml = '<div class="muted small">Belum ada data coverage dari agent.</div>';
   if (en) {
     const eps = (en.api_endpoints || []).slice(0, 25).map((e) => `<li><code>${esc(e.method)} ${esc(e.path)}</code> <span class="muted">(${esc(e.source)})</span></li>`).join('');
     const ports = (en.open_ports || []).map((p) => `${p.port}/${p.protocol}`).join(', ');
+    const cov = en.coverage || {};
+    const badge = (on, extra = '') => on
+      ? `<span class="pill pill-online">Aktif</span>${extra ? ' <span class="muted small">' + esc(extra) + '</span>' : ''}`
+      : `<span class="pill pill-offline">Tidak Aktif</span>`;
+    covHtml = `
+      <table>
+        <tbody>
+          <tr><td>Log Watcher</td><td>${badge(cov.log_watcher, (cov.log_paths || []).join(', '))}</td></tr>
+          <tr><td>PHP Runtime Sensor</td><td>${badge(cov.php_sensor, (cov.php_pools || []).join(', '))}</td></tr>
+          <tr><td>File Scanner</td><td>${badge(cov.file_scanner, (en.webroots || []).join(', '))}</td></tr>
+          <tr><td>Inline Proxy WAF</td><td>${badge(cov.inline_proxy)}</td></tr>
+        </tbody>
+      </table>
+    `;
     enumHtml = `
+      <div class="small"><strong>Webroots Terdeteksi:</strong> ${esc((en.webroots || []).join(', ') || '-')}</div>
       <div class="small"><strong>Tech Stack:</strong> ${esc((en.tech_stack || []).join(', ') || '-')}</div>
       <div class="small"><strong>Open Ports:</strong> ${esc(ports || '-')}</div>
       <div class="small"><strong>Total File Discovered:</strong> ${en.total_files}</div>
@@ -352,13 +368,18 @@ window.openAgentDetail = async (id) => {
 
   $('detail-body').innerHTML = `
     <div class="installer-box">
+      <div class="installer-title">Coverage Proteksi Agent</div>
+      ${covHtml}
+    </div>
+    <div class="installer-box">
       <div class="installer-title">Pengaturan Mode &amp; Path Agent</div>
       <div class="grid-2-tight">
         <div>
           <label class="small muted">Mode Proteksi</label>
           <select id="edit-ag-mode">
-            <option value="proxy" ${a.mode === 'proxy' ? 'selected' : ''}>Inline Reverse Proxy WAF (Blokir Aktif)</option>
+            <option value="auto" ${a.mode === 'auto' ? 'selected' : ''}>Zero-Config Comprehensive (PHP Sensor + Log + Scanner)</option>
             <option value="monitor" ${a.mode === 'monitor' ? 'selected' : ''}>Monitor Only (Deteksi Tanpa Blokir)</option>
+            <option value="proxy" ${a.mode === 'proxy' ? 'selected' : ''}>Inline Reverse Proxy WAF (Port Redirect)</option>
           </select>
         </div>
         <div>
@@ -368,11 +389,11 @@ window.openAgentDetail = async (id) => {
       </div>
       <div class="grid-2-tight">
         <div>
-          <label class="small muted">Listen Port WAF (butuh restart agent)</label>
+          <label class="small muted">Listen Port WAF (hanya mode proxy)</label>
           <input id="edit-ag-listen" value="${esc(a.listen_addr || ':8080')}" />
         </div>
         <div>
-          <label class="small muted">Upstream Web Server (butuh restart agent)</label>
+          <label class="small muted">Upstream Web Server (hanya mode proxy)</label>
           <input id="edit-ag-upstream" value="${esc(a.upstream_url || 'http://127.0.0.1:80')}" />
         </div>
       </div>
@@ -423,22 +444,27 @@ window.saveAgentConfig = async (id) => {
 $('btn-close-detail').onclick = () => $('modal-detail').classList.add('hidden');
 
 // Add Agent Modal
+$('ag-mode').onchange = () => {
+  $('ag-proxy-fields').classList.toggle('hidden', $('ag-mode').value !== 'proxy');
+};
 $('btn-open-add-agent').onclick = () => {
   $('agent-create-form').classList.remove('hidden');
   $('agent-install-result').classList.add('hidden');
+  $('ag-proxy-fields').classList.toggle('hidden', $('ag-mode').value !== 'proxy');
   $('modal-agent').classList.remove('hidden');
 };
 $('btn-close-agent-modal').onclick = () => $('modal-agent').classList.add('hidden');
 
 $('btn-submit-agent').onclick = async () => {
+  const mode = $('ag-mode').value;
   const paths = $('ag-paths').value.split(',').map((s) => s.trim()).filter(Boolean);
   const res = await api('/api/agents', {
     method: 'POST',
     body: JSON.stringify({
       name: $('ag-name').value.trim(),
-      mode: $('ag-mode').value,
-      listen_addr: $('ag-listen').value.trim(),
-      upstream_url: $('ag-upstream').value.trim(),
+      mode,
+      listen_addr: mode === 'proxy' ? $('ag-listen').value.trim() : '',
+      upstream_url: mode === 'proxy' ? $('ag-upstream').value.trim() : '',
       watch_paths: paths,
     }),
   });

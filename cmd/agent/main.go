@@ -14,7 +14,15 @@ import (
 
 func main() {
 	cfgPath := flag.String("config", "./agent.json", "Path to agent JSON configuration")
+	uninstallSensor := flag.Bool("uninstall-sensor", false, "Remove Waffer PHP runtime sensor from detected webroots and exit")
 	flag.Parse()
+
+	if *uninstallSensor {
+		disc := agent.DiscoverHost(nil, nil)
+		agent.UninstallPHPSensor(disc.Webroots)
+		log.Printf("[agent] PHP runtime sensor removed cleanly from %v", disc.Webroots)
+		return
+	}
 
 	raw, err := os.ReadFile(*cfgPath)
 	if err != nil {
@@ -43,6 +51,6 @@ func main() {
 		close(stopCh)
 	}()
 
-	log.Printf("Waffer Agent v%s starting (id: %s, master: %s)", agent.AgentVersion, cfg.AgentID, cfg.MasterURL)
+	log.Printf("Waffer Agent v%s starting (id: %s, mode: %s, master: %s)", agent.AgentVersion, cfg.AgentID, cfg.Mode, cfg.MasterURL)
 	runner.Start(stopCh)
 }
