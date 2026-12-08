@@ -1069,9 +1069,10 @@ func (s *Server) handleManualHardenTraffic(w http.ResponseWriter, r *http.Reques
 		Method:      ev.Method,
 		Path:        ev.Path,
 		Query:       ev.Query,
-		UserAgent:   ev.UserAgent,
-		BodySample:  ev.BodySample,
-		DetectedAt:  time.Now().UTC(),
+		UserAgent:      ev.UserAgent,
+		BodySample:     ev.BodySample,
+		ResponseStatus: ev.StatusCode,
+		DetectedAt:     time.Now().UTC(),
 	}
 	aiCfg, _ := s.store.GetAISettings()
 	rule, summary, engine := s.ai.GenerateSelfHardeningRule(r.Context(), aiCfg, inc)
@@ -1182,7 +1183,7 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListIncidents(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.ListIncidents(100)
+	list, err := s.store.ListIncidents(200)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

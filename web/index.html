@@ -310,28 +310,38 @@
 
           <!-- VIEW: SELF-HARDENING & RULES -->
           <section id="view-hardening" class="view hidden">
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <h3>Autonomous AI Patch History</h3>
-                  <p class="muted small" style="margin:4px 0 0">Recent bypass incidents automatically patched by the AI Self-Hardening engine.</p>
-                </div>
+            <div class="subtabs-bar">
+              <div class="segmented" id="hardening-tabs">
+                <button class="seg-btn active" data-htab="rules" data-tip="Manage active blocking, shadow, and custom WAF rules">WAF Rulesets <span id="tab-cnt-rules" class="tab-count">0</span></button>
+                <button class="seg-btn" data-htab="history" data-tip="Search and inspect autonomous AI bypass patch logs">AI Patch History <span id="tab-cnt-history" class="tab-count">0</span></button>
+                <button class="seg-btn" data-htab="audit" data-tip="Review tamper-evident hash-chained rule and allowlist audit trail">Audit Log <span id="tab-cnt-audit" class="tab-count">0</span></button>
               </div>
-              <div id="incidents-list" class="incidents-grid"></div>
+              <div class="btn-row">
+                <button class="btn btn-warn small" id="btn-kill-switch" data-tip="Emergency switch: downgrade all AI rules to shadow mode">Pause All AI Rules</button>
+                <button class="btn btn-primary small" id="btn-open-rule-modal" data-tip="Create a custom regex or substring blocking rule">
+                  <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  <span>New Custom Rule</span>
+                </button>
+              </div>
             </div>
 
-            <div class="card">
+            <div id="subview-rules" class="card">
               <div class="card-head">
                 <div>
                   <h3>WAF Rulesets</h3>
-                  <p class="muted small" style="margin:4px 0 0">All builtin and AI-generated rules are active by default. Disable any rule below if a false positive occurs.</p>
+                  <p class="muted small" style="margin:4px 0 0">Active blocking, shadow testing, and custom rules across the fleet.</p>
                 </div>
-                <div class="btn-row">
-                  <button class="btn btn-warn small" id="btn-kill-switch" data-tip="Emergency switch: downgrade all AI rules to shadow mode">Pause All AI Rules</button>
-                  <button class="btn btn-primary small" id="btn-open-rule-modal" data-tip="Create a custom regex or substring blocking rule">
-                    <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                    <span>New Custom Rule</span>
-                  </button>
+                <div class="toolbar-filters">
+                  <div class="search-wrap" style="min-width:220px">
+                    <svg class="ico search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    <input id="rules-search" class="input-search" placeholder="Search rule, scope, pattern..." />
+                  </div>
+                  <select id="rules-filter-origin" class="select-sm" data-tip="Filter rules by origin">
+                    <option value="">All Origins</option>
+                    <option value="ai_self_hardening">AI Self-Hardening</option>
+                    <option value="builtin">Builtin</option>
+                    <option value="manual">Custom / Manual</option>
+                  </select>
                 </div>
               </div>
               <div class="table-wrap">
@@ -352,7 +362,44 @@
               </div>
             </div>
 
-            <div class="card">
+            <div id="subview-history" class="card hidden">
+              <div class="card-head">
+                <div>
+                  <h3>Autonomous AI Patch History</h3>
+                  <p class="muted small" style="margin:4px 0 0">Compact log of bypass and manual harden incidents patched into WAF rules.</p>
+                </div>
+                <div class="toolbar-filters">
+                  <div class="search-wrap" style="min-width:230px">
+                    <svg class="ico search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    <input id="inc-search" class="input-search" placeholder="Search path, AI rationale, rule ID..." />
+                  </div>
+                  <select id="inc-filter-trigger" class="select-sm" data-tip="Filter patch history by trigger type">
+                    <option value="">All Triggers</option>
+                    <option value="manual">Manual Harden</option>
+                    <option value="response_leak">Response Leak</option>
+                    <option value="server_error">Server Error (5xx)</option>
+                    <option value="post_request_file_drop">File Drop</option>
+                  </select>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Agent / Trigger</th>
+                      <th>Request Target</th>
+                      <th>AI Rationale &amp; Rule</th>
+                      <th class="num">Inspect</th>
+                    </tr>
+                  </thead>
+                  <tbody id="incidents-table"></tbody>
+                </table>
+              </div>
+              <div id="inc-pager" class="pager"></div>
+            </div>
+
+            <div id="subview-audit" class="card hidden">
               <div class="card-head">
                 <div>
                   <h3>Tamper-Evident Audit Log</h3>
@@ -374,6 +421,7 @@
                   <tbody id="audit-table"></tbody>
                 </table>
               </div>
+              <div id="aud-pager" class="pager"></div>
             </div>
           </section>
 
@@ -573,6 +621,17 @@
         <button class="btn-close" id="btn-close-finding">&times;</button>
       </div>
       <div id="fmodal-body" class="form-stack"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: INCIDENT INSPECTOR -->
+  <div id="modal-incident" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <h3 id="imodal-title">AI Patch Details</h3>
+        <button class="btn-close" id="btn-close-incident">&times;</button>
+      </div>
+      <div id="imodal-body" class="form-stack"></div>
     </div>
   </div>
 

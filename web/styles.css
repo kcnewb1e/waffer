@@ -347,14 +347,25 @@ input[type="checkbox"] {
   .finding-actions { width: 100%; justify-content: flex-end; }
 }
 
-/* Incidents Grid */
-.incidents-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 12px; max-height: 360px; overflow-y: auto;
+/* Hardening Sub-tabs & Pagination */
+.subtabs-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; margin-bottom: 16px; flex-wrap: wrap;
 }
-.inc-card {
-  background: var(--bg); border: 1px solid var(--border);
-  border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 6px;
+.tab-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(148, 163, 184, 0.16); color: inherit;
+  border-radius: 99px; padding: 1px 7px; font-size: 11px; margin-left: 5px;
+}
+.seg-btn.active .tab-count { background: rgba(255, 255, 255, 0.22); }
+.line-clamp-2 {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; max-width: 440px;
+}
+.pager {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding-top: 14px; margin-top: 8px;
+  border-top: 1px solid var(--border); flex-wrap: wrap;
 }
 
 /* Charts */

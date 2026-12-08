@@ -7,6 +7,12 @@ const state = {
   selectedFindings: new Set(),
   unreadNotifs: 0,
   sse: null,
+  hardeningTab: 'rules',
+  rules: [],
+  incidents: [],
+  auditLogs: [],
+  incPage: 1,
+  audPage: 1,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -807,6 +813,25 @@ window.hardenTraffic = async (id) => {
 // Self-Hardening & Rules
 $('btn-open-rule-modal').onclick = () => $('modal-rule').classList.remove('hidden');
 $('btn-close-rule-modal').onclick = () => $('modal-rule').classList.add('hidden');
+$('btn-close-incident').onclick = () => $('modal-incident').classList.add('hidden');
+
+function switchHardeningTab(tab) {
+  state.hardeningTab = tab;
+  document.querySelectorAll('#hardening-tabs .seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.htab === tab);
+  });
+  $('subview-rules').classList.toggle('hidden', tab !== 'rules');
+  $('subview-history').classList.toggle('hidden', tab !== 'history');
+  $('subview-audit').classList.toggle('hidden', tab !== 'audit');
+}
+
+document.querySelectorAll('#hardening-tabs .seg-btn').forEach((b) => {
+  b.onclick = () => switchHardeningTab(b.dataset.htab);
+});
+$('rules-search').oninput = () => renderRulesTable();
+$('rules-filter-origin').onchange = () => renderRulesTable();
+$('inc-search').oninput = () => { state.incPage = 1; renderIncidentsTable(); };
+$('inc-filter-trigger').onchange = () => { state.incPage = 1; renderIncidentsTable(); };
 
 async function loadHardening() {
   const [incData, rulesData, auditData, setData] = await Promise.all([
@@ -822,23 +847,37 @@ async function loadHardening() {
   ksBtn.dataset.tip = ks ? 'Restore AI rules to enforced blocking mode' : 'Emergency switch: downgrade all AI rules to shadow mode';
   ksBtn.className = ks ? 'btn btn-ok small' : 'btn btn-warn small';
 
-  const incBox = $('incidents-list');
-  const incs = incData.incidents || [];
-  incBox.innerHTML = incs.length ? incs.map((i) => `
-    <div class="inc-card">
-      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
-        <strong>${esc(i.agent_name)} &bull; ${esc(i.trigger_type)}</strong>
-        <span class="small muted">${fmtTime(i.detected_at)}</span>
-      </div>
-      <div><code>${esc(i.method)} ${esc(i.path)}</code> <span class="small muted">HTTP ${i.response_status}</span></div>
-      <div class="small muted">${esc(i.ai_summary)}</div>
-      <div class="small" style="color:#34d399">${esc(i.engine_used)} &bull; ${esc(i.generated_rule_id)}</div>
-    </div>
-  `).join('') : '<div class="muted small">No bypass incidents recorded yet.</div>';
+  state.rules = rulesData.rules || [];
+  state.incidents = incData.incidents || [];
+  state.auditLogs = auditData.logs || [];
 
+  $('tab-cnt-rules').textContent = state.rules.length;
+  $('tab-cnt-history').textContent = state.incidents.length;
+  $('tab-cnt-audit').textContent = state.auditLogs.length;
+
+  const audBadge = $('audit-chain-badge');
+  audBadge.textContent = auditData.chain_valid ? 'CHAIN VERIFIED' : 'CHAIN TAMPERED';
+  audBadge.className = auditData.chain_valid ? 'pill pill-active' : 'pill pill-critical';
+
+  renderRulesTable();
+  renderIncidentsTable();
+  renderAuditTable();
+  switchHardeningTab(state.hardeningTab);
+}
+
+function renderRulesTable() {
+  const term = ($('rules-search').value || '').trim().toLowerCase();
+  const origin = $('rules-filter-origin').value;
+  const rules = state.rules.filter((r) => {
+    if (origin && r.source !== origin) return false;
+    if (!term) return true;
+    return (r.name || '').toLowerCase().includes(term) ||
+      (r.agent_id || '').toLowerCase().includes(term) ||
+      (r.pattern || '').toLowerCase().includes(term) ||
+      (r.reason || '').toLowerCase().includes(term);
+  });
   const tb = $('rules-table');
-  const rules = rulesData.rules || [];
-  tb.innerHTML = rules.map((r) => `
+  tb.innerHTML = rules.length ? rules.map((r) => `
     <tr>
       <td><strong>${esc(r.name)}</strong> <span class="small muted">v${r.version || 1}</span><div class="small muted">${esc(r.reason)}${r.expires_at ? ' &bull; TTL ' + fmtTime(r.expires_at) : ''}</div></td>
       <td class="small">${esc(r.agent_id)} ${r.path_prefix ? '(' + esc(r.path_prefix) + ')' : ''}</td>
@@ -869,14 +908,63 @@ async function loadHardening() {
         </div>
       </td>
     </tr>
-  `).join('');
+  `).join('') : '<tr><td colspan="7" class="muted">No rules match the current filter.</td></tr>';
+}
 
-  const audBadge = $('audit-chain-badge');
-  audBadge.textContent = auditData.chain_valid ? 'CHAIN VERIFIED' : 'CHAIN TAMPERED';
-  audBadge.className = auditData.chain_valid ? 'pill pill-active' : 'pill pill-critical';
+function renderIncidentsTable() {
+  const term = ($('inc-search').value || '').trim().toLowerCase();
+  const trig = $('inc-filter-trigger').value;
+  const filtered = state.incidents.filter((i) => {
+    if (trig && i.trigger_type !== trig) return false;
+    if (!term) return true;
+    return (i.path || '').toLowerCase().includes(term) ||
+      (i.agent_name || '').toLowerCase().includes(term) ||
+      (i.ai_summary || '').toLowerCase().includes(term) ||
+      (i.generated_rule_id || '').toLowerCase().includes(term);
+  });
+  const perPage = 10;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+  state.incPage = Math.min(Math.max(1, state.incPage), totalPages);
+  const start = (state.incPage - 1) * perPage;
+  const slice = filtered.slice(start, start + perPage);
+
+  const tb = $('incidents-table');
+  tb.innerHTML = slice.length ? slice.map((i) => `
+    <tr class="clickable" onclick="inspectIncident('${esc(i.id)}')">
+      <td class="small muted">${fmtTime(i.detected_at)}</td>
+      <td>
+        <div><strong>${esc(i.agent_name || i.agent_id)}</strong></div>
+        <span class="pill ${i.trigger_type === 'manual' ? 'pill-info' : 'pill-medium'}">${esc(i.trigger_type)}</span>
+      </td>
+      <td>
+        <code>${esc(i.method)} ${esc(i.path)}${i.query ? '?' + esc(i.query) : ''}</code>
+        ${i.response_status > 0 ? `<div style="margin-top:4px"><span class="pill ${i.response_status >= 500 ? 'pill-critical' : 'pill-info'}">HTTP ${i.response_status}</span></div>` : ''}
+      </td>
+      <td>
+        <div class="small muted line-clamp-2">${esc(i.ai_summary)}</div>
+        <div class="small" style="color:#34d399;margin-top:4px">${esc(i.engine_used)} &bull; <code>${esc(i.generated_rule_id)}</code></div>
+      </td>
+      <td class="num">
+        <button class="btn btn-ghost small" data-tip="Inspect full payload and AI patch rationale" onclick="event.stopPropagation(); inspectIncident('${esc(i.id)}')">
+          ${ICONS.eye}<span>Inspect</span>
+        </button>
+      </td>
+    </tr>
+  `).join('') : '<tr><td colspan="5" class="muted">No AI patch history entries match the current filter.</td></tr>';
+
+  $('inc-pager').innerHTML = renderPagerHtml(filtered.length, state.incPage, totalPages, 'setIncPage');
+}
+
+function renderAuditTable() {
+  const logs = state.auditLogs;
+  const perPage = 15;
+  const totalPages = Math.max(1, Math.ceil(logs.length / perPage));
+  state.audPage = Math.min(Math.max(1, state.audPage), totalPages);
+  const start = (state.audPage - 1) * perPage;
+  const slice = logs.slice(start, start + perPage);
+
   const audTb = $('audit-table');
-  const logs = auditData.logs || [];
-  audTb.innerHTML = logs.length ? logs.slice(0, 30).map((l) => `
+  audTb.innerHTML = slice.length ? slice.map((l) => `
     <tr>
       <td class="small muted">${fmtTime(l.created_at)}</td>
       <td class="small">${esc(l.actor)}</td>
@@ -885,7 +973,53 @@ async function loadHardening() {
       <td class="small muted">${esc(l.detail || '-')}</td>
     </tr>
   `).join('') : '<tr><td colspan="5" class="muted">No audit entries yet.</td></tr>';
+
+  $('aud-pager').innerHTML = renderPagerHtml(logs.length, state.audPage, totalPages, 'setAudPage');
 }
+
+function renderPagerHtml(total, page, totalPages, fnName) {
+  if (!total) return '';
+  return `
+    <span class="small muted">Showing page ${page} of ${totalPages} (${total} total)</span>
+    <div class="btn-row">
+      <button class="btn btn-ghost small" ${page <= 1 ? 'disabled' : ''} data-tip="Go to previous page" onclick="${fnName}(${page - 1})">Prev</button>
+      <button class="btn btn-ghost small" ${page >= totalPages ? 'disabled' : ''} data-tip="Go to next page" onclick="${fnName}(${page + 1})">Next</button>
+    </div>
+  `;
+}
+
+window.setIncPage = (p) => { state.incPage = p; renderIncidentsTable(); };
+window.setAudPage = (p) => { state.audPage = p; renderAuditTable(); };
+
+window.inspectIncident = (id) => {
+  const inc = state.incidents.find((x) => x.id === id);
+  if (!inc) return;
+  $('imodal-title').textContent = `AI Patch Details: ${inc.generated_rule_id || inc.id}`;
+  const fullTarget = `${inc.method || ''} ${inc.path || ''}${inc.query ? '?' + inc.query : ''}`;
+  $('imodal-body').innerHTML = `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <span class="pill ${inc.trigger_type === 'manual' ? 'pill-info' : 'pill-medium'}">${esc(inc.trigger_type)}</span>
+      ${inc.response_status > 0 ? `<span class="pill ${inc.response_status >= 500 ? 'pill-critical' : 'pill-info'}">HTTP ${inc.response_status}</span>` : ''}
+      <span class="small muted">${esc(inc.agent_name || inc.agent_id)} &bull; IP ${esc(inc.source_ip || '-')} &bull; ${fmtTime(inc.detected_at)}</span>
+    </div>
+    <div class="field-group">
+      <label>Request Target</label>
+      <div class="finding-path">${esc(fullTarget)}</div>
+    </div>
+    <div class="field-group">
+      <label>AI Decision &amp; Generated Rule (${esc(inc.engine_used)})</label>
+      <div class="finding-ai">
+        <div><strong>Rule ID:</strong> <code>${esc(inc.generated_rule_id)}</code></div>
+        <div style="margin-top:6px">${esc(inc.ai_summary)}</div>
+      </div>
+    </div>
+    ${inc.user_agent ? `<div class="field-group"><label>User-Agent</label><div class="finding-path">${esc(inc.user_agent)}</div></div>` : ''}
+    ${inc.body_sample ? `<div class="field-group"><label>Body Payload Sample</label><pre class="finding-path" style="margin:0;white-space:pre-wrap;max-height:180px;overflow:auto">${esc(inc.body_sample)}</pre></div>` : ''}
+    ${inc.response_sample ? `<div class="field-group"><label>Response Anomaly Sample</label><pre class="finding-path" style="margin:0;white-space:pre-wrap;max-height:160px;overflow:auto">${esc(inc.response_sample)}</pre></div>` : ''}
+    ${inc.correlated_file ? `<div class="field-group"><label>Correlated File Drop</label><div class="finding-path">${esc(inc.correlated_file)}</div></div>` : ''}
+  `;
+  $('modal-incident').classList.remove('hidden');
+};
 
 $('btn-kill-switch').onclick = async () => {
   const currentlyPaused = $('btn-kill-switch').dataset.paused === '1';
