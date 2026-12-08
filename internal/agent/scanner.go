@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
@@ -78,6 +77,8 @@ var (
 	rxPyRoute      = regexp.MustCompile(`(?i)@(?:app|router|bp)\.(?:route|get|post|put|delete)\s*\(\s*['"]([^'"]+)['"]`)
 	rxLaravelRoute = regexp.MustCompile(`(?i)Route::(get|post|put|delete|patch)\s*\(\s*['"]([^'"]+)['"]`)
 )
+
+var rxDangerousJSSink = regexp.MustCompile(`(?i)(\beval\s*\(|\bnew\s+Function\s*\(|\batob\s*\(|document\.write\s*\(|window\.location|location\.(replace|assign|href)\b)`)
 
 var scanExtensions = map[string]bool{
 	".php": true, ".phtml": true, ".php5": true, ".php7": true, ".phar": true,
@@ -268,43 +269,49 @@ func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shar
 		endpoints = append(endpoints, shared.EndpointInfo{Method: strings.ToUpper(m[1]), Path: m[2], Source: "code"})
 	}
 
-	// Line-by-line signature scan
-	sc := bufio.NewScanner(strings.NewReader(content))
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	lineNo := 0
+	// Line-by-line signature scan with smart surrounding context
+	lowerPath := strings.ToLower(filepath.ToSlash(path))
+	isMinifiedJS := strings.HasSuffix(lowerPath, ".min.js") || strings.HasSuffix(lowerPath, ".bundle.js")
+
+	lines := strings.Split(content, "\n")
 	matchedRules := map[string]bool{}
 
-	for sc.Scan() {
-		lineNo++
-		line := sc.Text()
+	for idx, line := range lines {
+		lineNo := idx + 1
 		for _, sig := range scanSignatures {
 			if matchedRules[sig.Name] {
 				continue
 			}
-			if sig.Regex.MatchString(line) {
-				matchedRules[sig.Name] = true
-				snip := strings.TrimSpace(line)
-				if len(snip) > 260 {
-					snip = snip[:260] + "..."
-				}
-				findings = append(findings, shared.Finding{
-					AgentID:     agentID,
-					Category:    sig.Category,
-					Severity:    sig.Severity,
-					FilePath:    path,
-					FileHash:    hashHex,
-					LineNumber:  lineNo,
-					RuleMatched: sig.Name,
-					Snippet:     snip,
-					Status:      "open",
-					DetectedAt:  time.Now().UTC(),
-				})
+			loc := sig.Regex.FindStringIndex(line)
+			if loc == nil {
+				continue
 			}
+			// Suppress benign String.fromCharCode tables inside standard minified JS unless paired with dangerous sinks
+			if sig.Category == "obfuscation" && isMinifiedJS {
+				win := extractMatchWindow(line, loc[0], loc[1], 1000)
+				if !rxDangerousJSSink.MatchString(win) && !strings.Contains(win, `\x`) {
+					continue
+				}
+			}
+
+			matchedRules[sig.Name] = true
+			snip := extractContextSnippet(lines, idx, loc[0], loc[1], 540)
+			findings = append(findings, shared.Finding{
+				AgentID:     agentID,
+				Category:    sig.Category,
+				Severity:    sig.Severity,
+				FilePath:    path,
+				FileHash:    hashHex,
+				LineNumber:  lineNo,
+				RuleMatched: sig.Name,
+				Snippet:     snip,
+				Status:      "open",
+				DetectedAt:  time.Now().UTC(),
+			})
 		}
 	}
 
 	// Extra heuristic: executable/script file inside upload directories
-	lowerPath := strings.ToLower(filepath.ToSlash(path))
 	ext := strings.ToLower(filepath.Ext(path))
 	if (strings.Contains(lowerPath, "/uploads/") || strings.Contains(lowerPath, "/wp-content/uploads/") || strings.Contains(lowerPath, "/images/")) &&
 		(ext == ".php" || ext == ".phtml" || ext == ".phar" || ext == ".aspx" || ext == ".jsp") && len(findings) == 0 {
@@ -323,6 +330,63 @@ func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shar
 	}
 
 	return findings, endpoints
+}
+
+func extractMatchWindow(line string, start, end, maxLen int) string {
+	if len(line) <= maxLen {
+		return strings.TrimSpace(line)
+	}
+	mid := (start + end) / 2
+	half := maxLen / 2
+	left := mid - half
+	right := mid + half
+	if left < 0 {
+		right -= left
+		left = 0
+	}
+	if right > len(line) {
+		left -= (right - len(line))
+		if left < 0 {
+			left = 0
+		}
+		right = len(line)
+	}
+	out := strings.TrimSpace(line[left:right])
+	if left > 0 {
+		out = "..." + out
+	}
+	if right < len(line) {
+		out += "..."
+	}
+	return out
+}
+
+func extractContextSnippet(lines []string, idx, start, end, maxLen int) string {
+	center := extractMatchWindow(lines[idx], start, end, maxLen)
+	if len(lines) <= 1 || len(center) >= maxLen-40 {
+		return center
+	}
+	var parts []string
+	if idx > 0 {
+		prev := strings.TrimSpace(lines[idx-1])
+		if len(prev) > 120 {
+			prev = prev[:120] + "..."
+		}
+		if prev != "" {
+			parts = append(parts, prev)
+		}
+	}
+	parts = append(parts, center)
+	if idx+1 < len(lines) {
+		next := strings.TrimSpace(lines[idx+1])
+		if len(next) > 120 {
+			next = next[:120] + "..."
+		}
+		if next != "" {
+			parts = append(parts, next)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 func probeLocalPorts() []shared.PortInfo {

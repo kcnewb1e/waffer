@@ -170,6 +170,14 @@ CREATE TABLE IF NOT EXISTS notifications (
 	created_at DATETIME NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notif_time ON notifications(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS finding_ai_cache (
+	cache_key TEXT PRIMARY KEY,
+	verdict TEXT NOT NULL,
+	confidence INTEGER NOT NULL,
+	analysis TEXT NOT NULL,
+	updated_at DATETIME NOT NULL
+);
 `
 	_, err := s.db.Exec(schema)
 	return err
@@ -472,6 +480,12 @@ func (s *Store) GetEnumeration(agentID string) (*shared.EnumerationReport, error
 
 // Findings
 func (s *Store) SaveFinding(f shared.Finding) error {
+	_, _, err := s.SaveFindingWithOutcome(f)
+	return err
+}
+
+// SaveFindingWithOutcome deduplicates findings and automatically re-alerts if an ai_safe/resolved file changes hash.
+func (s *Store) SaveFindingWithOutcome(f shared.Finding) (saved shared.Finding, isNewOrChanged bool, err error) {
 	if f.ID == "" {
 		f.ID = "fnd_" + RandomHex(8)
 	}
@@ -481,14 +495,32 @@ func (s *Store) SaveFinding(f shared.Finding) error {
 	if f.Status == "" {
 		f.Status = "open"
 	}
-	// Deduplicate open finding for same agent + file_path + rule_matched
-	var existingID string
-	err := s.db.QueryRow(`SELECT id FROM findings WHERE agent_id=? AND file_path=? AND rule_matched=? AND status='open'`,
-		f.AgentID, f.FilePath, f.RuleMatched).Scan(&existingID)
+
+	var existingID, existingHash, existingStatus, existingAI string
+	err = s.db.QueryRow(`SELECT id, file_hash, status, ai_analysis FROM findings WHERE agent_id=? AND file_path=? AND rule_matched=? ORDER BY detected_at DESC LIMIT 1`,
+		f.AgentID, f.FilePath, f.RuleMatched).Scan(&existingID, &existingHash, &existingStatus, &existingAI)
 	if err == nil && existingID != "" {
-		_, err = s.db.Exec(`UPDATE findings SET file_hash=?, line_number=?, snippet=?, detected_at=? WHERE id=?`,
+		f.ID = existingID
+		if existingHash == f.FileHash && f.FileHash != "" {
+			if existingStatus != "open" {
+				// File has not changed since marked ai_safe / false_positive / resolved: keep suppressed
+				f.Status = existingStatus
+				f.AIAnalysis = existingAI
+				return f, false, nil
+			}
+			// Already open with same hash: refresh timestamp/snippet silently
+			_, err = s.db.Exec(`UPDATE findings SET line_number=?, snippet=?, detected_at=? WHERE id=?`,
+				f.LineNumber, f.Snippet, f.DetectedAt, existingID)
+			f.Status = existingStatus
+			f.AIAnalysis = existingAI
+			return f, false, err
+		}
+		// File hash changed! Re-open and clear stale AI analysis so it gets re-verified and re-alerted
+		_, err = s.db.Exec(`UPDATE findings SET file_hash=?, line_number=?, snippet=?, ai_analysis='', status='open', detected_at=? WHERE id=?`,
 			f.FileHash, f.LineNumber, f.Snippet, f.DetectedAt, existingID)
-		return err
+		f.Status = "open"
+		f.AIAnalysis = ""
+		return f, true, err
 	}
 
 	_, err = s.db.Exec(`
@@ -496,7 +528,40 @@ func (s *Store) SaveFinding(f shared.Finding) error {
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		f.ID, f.AgentID, f.Category, f.Severity, f.FilePath, f.FileHash, f.LineNumber, f.RuleMatched, f.Snippet, f.AIAnalysis, f.Status, f.DetectedAt,
 	)
-	return err
+	return f, true, err
+}
+
+type FindingAICacheEntry struct {
+	Verdict    string
+	Confidence int
+	Analysis   string
+}
+
+func (s *Store) GetFindingAICache(fileHash, ruleMatched string) (*FindingAICacheEntry, bool) {
+	if strings.TrimSpace(fileHash) == "" {
+		return nil, false
+	}
+	key := HashString(fileHash + "::" + ruleMatched)
+	var e FindingAICacheEntry
+	err := s.db.QueryRow(`SELECT verdict, confidence, analysis FROM finding_ai_cache WHERE cache_key = ?`, key).
+		Scan(&e.Verdict, &e.Confidence, &e.Analysis)
+	if err != nil {
+		return nil, false
+	}
+	return &e, true
+}
+
+func (s *Store) SaveFindingAICache(fileHash, ruleMatched, verdict string, confidence int, analysis string) {
+	if strings.TrimSpace(fileHash) == "" {
+		return
+	}
+	key := HashString(fileHash + "::" + ruleMatched)
+	_, _ = s.db.Exec(`
+		INSERT INTO finding_ai_cache(cache_key, verdict, confidence, analysis, updated_at)
+		VALUES(?, ?, ?, ?, ?)
+		ON CONFLICT(cache_key) DO UPDATE SET verdict=excluded.verdict, confidence=excluded.confidence, analysis=excluded.analysis, updated_at=excluded.updated_at`,
+		key, verdict, confidence, analysis, time.Now().UTC(),
+	)
 }
 
 func (s *Store) UpdateFindingAI(id, analysis string) error {
@@ -513,7 +578,7 @@ func (s *Store) BulkUpdateFindingStatus(ids []string, status string) (int64, err
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	if status != "open" && status != "resolved" && status != "false_positive" {
+	if status != "open" && status != "resolved" && status != "false_positive" && status != "ai_safe" {
 		return 0, errors.New("invalid status")
 	}
 	placeholders := strings.Repeat("?,", len(ids))

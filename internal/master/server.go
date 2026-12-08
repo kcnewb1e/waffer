@@ -32,6 +32,7 @@ type Server struct {
 
 	sseMu      sync.Mutex
 	sseClients map[chan shared.NotificationEvent]struct{}
+	aiSem      chan struct{}
 }
 
 func NewServer(store *Store, ai *AIEngine, webEmbed embed.FS, downloadsDir, sessionKey, defaultPublicURL string) (*Server, error) {
@@ -55,6 +56,7 @@ func NewServer(store *Store, ai *AIEngine, webEmbed embed.FS, downloadsDir, sess
 		sessionKey:   sessionKey,
 		defaultPub:   strings.TrimRight(defaultPublicURL, "/"),
 		sseClients:   make(map[chan shared.NotificationEvent]struct{}),
+		aiSem:        make(chan struct{}, 2),
 	}, nil
 }
 
@@ -432,14 +434,59 @@ func (s *Server) handleAgentFindings(w http.ResponseWriter, r *http.Request, ag 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid findings"})
 		return
 	}
+	aiCfg, _ := s.store.GetAISettings()
+	canAutoAI := aiCfg.AutoAnalyze && strings.TrimSpace(aiCfg.APIKey) != ""
+
 	for _, f := range items {
 		f.AgentID = ag.ID
 		f.AgentName = ag.Name
 		if f.ID == "" {
 			f.ID = "fnd_" + RandomHex(8)
 		}
-		if err := s.store.SaveFinding(f); err != nil {
+		saved, isNewOrChanged, err := s.store.SaveFindingWithOutcome(f)
+		if err != nil || !isNewOrChanged {
 			continue
+		}
+
+		if canAutoAI && isAmbiguousCategory(saved.Category) {
+			if cached, ok := s.store.GetFindingAICache(saved.FileHash, saved.RuleMatched); ok {
+				_ = s.store.UpdateFindingAI(saved.ID, cached.Analysis)
+				if cached.Verdict == "benign" && cached.Confidence >= 85 {
+					_ = s.store.UpdateFindingStatus(saved.ID, "ai_safe")
+					continue
+				}
+			} else {
+				go s.autoTriageFinding(aiCfg, saved, ag)
+				continue
+			}
+		}
+
+		s.emitNotification(shared.NotificationEvent{
+			Type:      "finding",
+			Severity:  saved.Severity,
+			AgentID:   ag.ID,
+			AgentName: ag.Name,
+			Title:     fmt.Sprintf("[%s] %s terdeteksi", strings.ToUpper(saved.Category), ag.Name),
+			Message:   fmt.Sprintf("%s (%s)", saved.FilePath, saved.RuleMatched),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "saved": len(items)})
+}
+
+func isAmbiguousCategory(cat string) bool {
+	return cat == "obfuscation" || cat == "malware" || cat == "anomaly"
+}
+
+func (s *Server) autoTriageFinding(aiCfg shared.AISettings, f shared.Finding, ag *shared.AgentRecord) {
+	s.aiSem <- struct{}{}
+	defer func() { <-s.aiSem }()
+
+	// Re-check cache after acquiring slot in case sibling goroutine already verified same hash
+	if cached, ok := s.store.GetFindingAICache(f.FileHash, f.RuleMatched); ok {
+		_ = s.store.UpdateFindingAI(f.ID, cached.Analysis)
+		if cached.Verdict == "benign" && cached.Confidence >= 85 {
+			_ = s.store.UpdateFindingStatus(f.ID, "ai_safe")
+			return
 		}
 		s.emitNotification(shared.NotificationEvent{
 			Type:      "finding",
@@ -449,8 +496,42 @@ func (s *Server) handleAgentFindings(w http.ResponseWriter, r *http.Request, ag 
 			Title:     fmt.Sprintf("[%s] %s terdeteksi", strings.ToUpper(f.Category), ag.Name),
 			Message:   fmt.Sprintf("%s (%s)", f.FilePath, f.RuleMatched),
 		})
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "saved": len(items)})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+
+	verdict, formatted, err := s.ai.VerifyFinding(ctx, aiCfg, f)
+	if err != nil {
+		// Fail-open to alert so real malware is never silently dropped if AI errors
+		s.emitNotification(shared.NotificationEvent{
+			Type:      "finding",
+			Severity:  f.Severity,
+			AgentID:   ag.ID,
+			AgentName: ag.Name,
+			Title:     fmt.Sprintf("[%s] %s terdeteksi", strings.ToUpper(f.Category), ag.Name),
+			Message:   fmt.Sprintf("%s (%s)", f.FilePath, f.RuleMatched),
+		})
+		return
+	}
+
+	s.store.SaveFindingAICache(f.FileHash, f.RuleMatched, verdict.Verdict, verdict.Confidence, formatted)
+	_ = s.store.UpdateFindingAI(f.ID, formatted)
+
+	if verdict.Verdict == "benign" && verdict.Confidence >= 85 {
+		_ = s.store.UpdateFindingStatus(f.ID, "ai_safe")
+		return
+	}
+
+	s.emitNotification(shared.NotificationEvent{
+		Type:      "finding",
+		Severity:  f.Severity,
+		AgentID:   ag.ID,
+		AgentName: ag.Name,
+		Title:     fmt.Sprintf("[AI %s] %s", strings.ToUpper(verdict.Verdict), ag.Name),
+		Message:   fmt.Sprintf("%s (%s)", f.FilePath, f.RuleMatched),
+	})
 }
 
 func (s *Server) handleAgentTraffic(w http.ResponseWriter, r *http.Request, ag *shared.AgentRecord) {
@@ -734,13 +815,14 @@ func (s *Server) handleAnalyzeFinding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	aiCfg, _ := s.store.GetAISettings()
-	analysis, err := s.ai.AnalyzeFinding(r.Context(), aiCfg, *target)
+	verdict, analysis, err := s.ai.VerifyFinding(r.Context(), aiCfg, *target)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	s.store.SaveFindingAICache(target.FileHash, target.RuleMatched, verdict.Verdict, verdict.Confidence, analysis)
 	_ = s.store.UpdateFindingAI(id, analysis)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "analysis": analysis})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "analysis": analysis, "verdict": verdict})
 }
 
 func (s *Server) handleBulkFindingStatus(w http.ResponseWriter, r *http.Request) {
@@ -825,12 +907,22 @@ func (s *Server) handleBulkAnalyzeFindings(w http.ResponseWriter, r *http.Reques
 		go func() {
 			defer wg.Done()
 			for g := range jobs {
-				analysis, err := s.ai.AnalyzeFinding(ctx, aiCfg, g.sample)
+				if cached, ok := s.store.GetFindingAICache(g.sample.FileHash, g.sample.RuleMatched); ok {
+					mu.Lock()
+					for _, id := range g.ids {
+						_ = s.store.UpdateFindingAI(id, cached.Analysis)
+					}
+					analyzed += len(g.ids)
+					mu.Unlock()
+					continue
+				}
+				verdict, analysis, err := s.ai.VerifyFinding(ctx, aiCfg, g.sample)
 				mu.Lock()
 				if err != nil {
 					failed += len(g.ids)
 					lastErr = err.Error()
 				} else {
+					s.store.SaveFindingAICache(g.sample.FileHash, g.sample.RuleMatched, verdict.Verdict, verdict.Confidence, analysis)
 					for _, id := range g.ids {
 						_ = s.store.UpdateFindingAI(id, analysis)
 					}

@@ -55,6 +55,31 @@ func TestScannerDetectsWebshellJudolAndRoutes(t *testing.T) {
 	}
 }
 
+func TestScannerReducesMinifiedJSNoiseButCatchesSink(t *testing.T) {
+	tmp := t.TempDir()
+	// Benign standard minified JS with String.fromCharCode table
+	benignMin := filepath.Join(tmp, "jquery.min.js")
+	if err := os.WriteFile(benignMin, []byte(`/*! jQuery */ function helper(){return String.fromCharCode(65,66,67,68,69,70,71,72,73,74,75,76,77,78);}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Malicious minified JS with eval() sink near String.fromCharCode on a long single line
+	prefix := strings.Repeat("var a=1;", 80)
+	evilMin := filepath.Join(tmp, "theme.min.js")
+	if err := os.WriteFile(evilMin, []byte(prefix+`eval(String.fromCharCode(97,108,101,114,116,40,49,41,59,49,50,51,52));`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	sc := NewScanner(1024, 2)
+	_, findings := sc.EnumerateAndScan("agt_min", []string{tmp}, nil)
+
+	if len(findings) != 1 {
+		t.Fatalf("expected exactly 1 finding (evilMin only), got %d: %+v", len(findings), findings)
+	}
+	if findings[0].FilePath != evilMin || !strings.Contains(findings[0].Snippet, "eval(String.fromCharCode") {
+		t.Fatalf("expected centered snippet on eval sink in evilMin, got: %+v", findings[0])
+	}
+}
+
 func TestWAFSelfHardeningEndToEnd(t *testing.T) {
 	// Vulnerable upstream app that leaks DB error on custom bypass payload "MAGIC_EXPLOIT_XYZ"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

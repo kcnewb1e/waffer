@@ -288,7 +288,7 @@ tr.clickable:hover { background: var(--surface-2); cursor: pointer; }
   display: inline-block; padding: 3px 9px; border-radius: 99px;
   font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em;
 }
-.pill-online { background: rgba(16,185,129,0.14); color: #34d399; }
+.pill-online, .pill-ai_safe { background: rgba(16,185,129,0.14); color: #34d399; }
 .pill-offline, .pill-pending, .pill-false_positive { background: rgba(139,155,180,0.14); color: var(--muted); }
 .pill-critical, .pill-high, .pill-blocked { background: rgba(239,68,68,0.14); color: #f87171; }
 .pill-medium, .pill-monitored, .pill-open { background: rgba(245,158,11,0.14); color: #fbbf24; }

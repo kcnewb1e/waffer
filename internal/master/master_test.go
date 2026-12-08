@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/waffer/waffer"
 	"github.com/waffer/waffer/internal/shared"
@@ -210,5 +212,125 @@ func TestMasterBulkFindingsAnalyzeAndStatus(t *testing.T) {
 		if it.Status != "false_positive" || !strings.Contains(it.AIAnalysis, "False positive") {
 			t.Fatalf("expected updated status and AI analysis, got: %+v", it)
 		}
+	}
+}
+
+func TestMasterAutoTriageCacheAndHashReAlert(t *testing.T) {
+	tmp := t.TempDir()
+	store, err := NewStore(filepath.Join(tmp, "triage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	_ = store.SetSetting("admin_pass_hash", HashString("secret123"))
+
+	var aiCalls int32
+	var aiMode int32 // 0 = benign, 1 = malicious
+	mockAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&aiCalls, 1)
+		w.Header().Set("Content-Type", "application/json")
+		if atomic.LoadInt32(&aiMode) == 1 {
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"verdict\":\"malicious\",\"confidence\":96,\"summary\":\"Skimmer eval disisipkan di file JS.\"}"}}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"verdict\":\"benign\",\"confidence\":94,\"summary\":\"Library JS standar tanpa payload berbahaya.\"}"}}]}`))
+	}))
+	defer mockAI.Close()
+
+	_ = store.SaveAISettings(shared.AISettings{
+		Provider:    "custom",
+		APIKey:      "test-key",
+		BaseURL:     mockAI.URL,
+		Model:       "gpt-4o-mini",
+		AutoAnalyze: true,
+	})
+
+	bundle, err := store.CreateAgent(CreateAgentParams{Name: "blog-auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(store, NewAIEngine(), waffer.WebFS, tmp, "sec", "http://localhost:9090")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Router())
+	defer ts.Close()
+
+	postFindings := func(list []shared.Finding) {
+		b, _ := json.Marshal(list)
+		req, _ := http.NewRequest("POST", ts.URL+"/api/agent/findings", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+bundle.AgentToken)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatalf("post findings failed: %v %v", err, resp)
+		}
+		_ = resp.Body.Close()
+	}
+
+	// 1. Ambiguous obfuscation finding with hash_v1 -> auto-triaged to ai_safe
+	postFindings([]shared.Finding{
+		{
+			ID: "fnd_auto_1", AgentID: bundle.Agent.ID, Category: "obfuscation", Severity: "high",
+			FilePath: "/var/www/app.min.js", FileHash: "hash_v1", LineNumber: 1,
+			RuleMatched: "Hex / CharCode Obfuscated Blob", Snippet: "String.fromCharCode(1,2,3)",
+		},
+		// Explicit webshell -> must NEVER auto-hide, always stay open!
+		{
+			ID: "fnd_shell_1", AgentID: bundle.Agent.ID, Category: "webshell", Severity: "critical",
+			FilePath: "/var/www/shell.php", FileHash: "shell_h1", LineNumber: 1,
+			RuleMatched: "PHP Eval Base64/Inflate Webshell", Snippet: "eval(base64_decode($_POST['x']))",
+		},
+	})
+
+	// Wait for async autoTriageFinding
+	var items []shared.Finding
+	for i := 0; i < 60; i++ {
+		items, _ = store.GetFindingsByIDs([]string{"fnd_auto_1", "fnd_shell_1"})
+		if len(items) == 2 && items[0].Status == "ai_safe" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if len(items) != 2 || items[0].Status != "ai_safe" || !strings.Contains(items[0].AIAnalysis, "[BENIGN 94%]") {
+		t.Fatalf("expected fnd_auto_1 to be ai_safe with BENIGN verdict, got: %+v", items)
+	}
+	if items[1].Status != "open" {
+		t.Fatalf("expected explicit webshell fnd_shell_1 to stay open, got: %s", items[1].Status)
+	}
+
+	// 2. Re-scan same file with SAME hash -> must stay ai_safe and NOT trigger extra AI call
+	postFindings([]shared.Finding{
+		{
+			AgentID: bundle.Agent.ID, Category: "obfuscation", Severity: "high",
+			FilePath: "/var/www/app.min.js", FileHash: "hash_v1", LineNumber: 1,
+			RuleMatched: "Hex / CharCode Obfuscated Blob", Snippet: "String.fromCharCode(1,2,3)",
+		},
+	})
+	time.Sleep(30 * time.Millisecond)
+	if atomic.LoadInt32(&aiCalls) != 1 {
+		t.Fatalf("expected 1 total AI call after unchanged re-scan, got %d", aiCalls)
+	}
+
+	// 3. File tampered (hash_v2) -> must re-open and re-verify via AI!
+	atomic.StoreInt32(&aiMode, 1)
+	postFindings([]shared.Finding{
+		{
+			AgentID: bundle.Agent.ID, Category: "obfuscation", Severity: "high",
+			FilePath: "/var/www/app.min.js", FileHash: "hash_v2", LineNumber: 1,
+			RuleMatched: "Hex / CharCode Obfuscated Blob", Snippet: "eval(String.fromCharCode(1,2,3))",
+		},
+	})
+	for i := 0; i < 60; i++ {
+		items, _ = store.GetFindingsByIDs([]string{"fnd_auto_1"})
+		if len(items) == 1 && strings.Contains(items[0].AIAnalysis, "[MALICIOUS 96%]") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if len(items) != 1 || items[0].Status != "open" || !strings.Contains(items[0].AIAnalysis, "[MALICIOUS 96%]") {
+		t.Fatalf("expected tampered hash_v2 to re-open with MALICIOUS verdict, got: %+v", items)
 	}
 }
