@@ -173,6 +173,9 @@ func (s *SensorServer) Start(stopCh <-chan struct{}) error {
 	var err error
 	if strings.Contains(s.endpoint, ":") && !strings.HasPrefix(s.endpoint, "/") {
 		ln, err = net.Listen("tcp", s.endpoint)
+		if err == nil {
+			s.endpoint = ln.Addr().String()
+		}
 	} else {
 		_ = os.MkdirAll(filepath.Dir(s.endpoint), 0755)
 		_ = os.Remove(s.endpoint)
@@ -186,7 +189,7 @@ func (s *SensorServer) Start(stopCh <-chan struct{}) error {
 		if err != nil {
 			return err
 		}
-		s.endpoint = "127.0.0.1:19876"
+		s.endpoint = ln.Addr().String()
 	}
 	s.ln = ln
 

@@ -550,14 +550,14 @@ window.openAgentDetail = async (id) => {
           <input id="edit-ag-paths" value="${esc((a.watch_paths || []).join(', '))}" />
         </div>
       </div>
-      <div class="grid-2-tight">
+      <div id="edit-ag-proxy-fields" class="grid-2-tight ${a.mode === 'proxy' ? '' : 'hidden'}">
         <div class="field-group">
           <label>Listen Port (proxy mode)</label>
-          <input id="edit-ag-listen" value="${esc(a.listen_addr || ':8080')}" />
+          <input id="edit-ag-listen" value="${esc(a.listen_addr || '')}" placeholder="e.g. :8088" />
         </div>
         <div class="field-group">
           <label>Upstream URL (proxy mode)</label>
-          <input id="edit-ag-upstream" value="${esc(a.upstream_url || 'http://127.0.0.1:80')}" />
+          <input id="edit-ag-upstream" value="${esc(a.upstream_url || '')}" placeholder="e.g. http://127.0.0.1:8082" />
         </div>
       </div>
       <div class="btn-row">
@@ -582,23 +582,40 @@ window.openAgentDetail = async (id) => {
       ${enumHtml}
     </div>
   `;
+  $('edit-ag-mode').onchange = () => {
+    $('edit-ag-proxy-fields').classList.toggle('hidden', $('edit-ag-mode').value !== 'proxy');
+  };
   $('modal-detail').classList.remove('hidden');
 };
 
+function normalizeListenPort(raw) {
+  const s = (raw || '').trim();
+  if (/^\d+$/.test(s)) return ':' + s;
+  return s;
+}
+
 window.saveAgentConfig = async (id) => {
   try {
+    const mode = $('edit-ag-mode').value;
+    const listen = normalizeListenPort($('edit-ag-listen').value);
+    const upstream = $('edit-ag-upstream').value.trim();
+    if (mode === 'proxy' && (!listen || !upstream)) {
+      toast('Missing Proxy Config', 'Enter both Listen Port (e.g. :8088) and Upstream URL.', 'medium');
+      return;
+    }
     const paths = $('edit-ag-paths').value.split(',').map((s) => s.trim()).filter(Boolean);
     await api(`/api/agents/${id}`, {
       method: 'PUT',
       body: JSON.stringify({
-        mode: $('edit-ag-mode').value,
-        listen_addr: $('edit-ag-listen').value.trim(),
-        upstream_url: $('edit-ag-upstream').value.trim(),
+        mode,
+        listen_addr: mode === 'proxy' ? listen : '',
+        upstream_url: mode === 'proxy' ? upstream : '',
         watch_paths: paths,
       }),
     });
     toast('Configuration Saved', 'Agent will sync changes on next heartbeat.', 'info');
-    loadAgentsView();
+    await loadAgentsView();
+    await openAgentDetail(id);
   } catch (e) {
     toast('Save Failed', e.message, 'high');
   }
@@ -611,23 +628,39 @@ $('ag-mode').onchange = () => {
   $('ag-proxy-fields').classList.toggle('hidden', $('ag-mode').value !== 'proxy');
 };
 $('btn-open-add-agent').onclick = () => {
+  $('ag-name').value = '';
+  $('ag-mode').value = 'auto';
+  $('ag-listen').value = '';
+  $('ag-upstream').value = '';
+  $('ag-paths').value = '';
   $('agent-create-form').classList.remove('hidden');
   $('agent-install-result').classList.add('hidden');
-  $('ag-proxy-fields').classList.toggle('hidden', $('ag-mode').value !== 'proxy');
+  $('ag-proxy-fields').classList.add('hidden');
   $('modal-agent').classList.remove('hidden');
 };
 $('btn-close-agent-modal').onclick = () => $('modal-agent').classList.add('hidden');
 
 $('btn-submit-agent').onclick = async () => {
+  const name = $('ag-name').value.trim();
   const mode = $('ag-mode').value;
+  const listen = normalizeListenPort($('ag-listen').value);
+  const upstream = $('ag-upstream').value.trim();
+  if (!name) {
+    toast('Missing Name', 'Application / Domain Name is required.', 'medium');
+    return;
+  }
+  if (mode === 'proxy' && (!listen || !upstream)) {
+    toast('Missing Proxy Config', 'Enter both WAF Listen Port (e.g. :8088) and Upstream App URL.', 'medium');
+    return;
+  }
   const paths = $('ag-paths').value.split(',').map((s) => s.trim()).filter(Boolean);
   const res = await api('/api/agents', {
     method: 'POST',
     body: JSON.stringify({
-      name: $('ag-name').value.trim(),
+      name,
       mode,
-      listen_addr: mode === 'proxy' ? $('ag-listen').value.trim() : '',
-      upstream_url: mode === 'proxy' ? $('ag-upstream').value.trim() : '',
+      listen_addr: mode === 'proxy' ? listen : '',
+      upstream_url: mode === 'proxy' ? upstream : '',
       watch_paths: paths,
     }),
   });

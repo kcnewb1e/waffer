@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,6 +38,9 @@ type Runner struct {
 	trafficBuf  []shared.TrafficEvent
 	endpointsMu sync.Mutex
 	observedEP  map[string]shared.EndpointInfo
+	proxyMu     sync.Mutex
+	proxySrv    *http.Server
+	proxyKey    string
 }
 
 func NewRunner(cfg shared.AgentConfig) (*Runner, error) {
@@ -116,21 +120,65 @@ func NewRunner(cfg shared.AgentConfig) (*Runner, error) {
 	return r, nil
 }
 
+func (r *Runner) reconcileProxy(mode, listenAddr, upstreamURL string) {
+	if mode != "proxy" || listenAddr == "" || upstreamURL == "" {
+		r.proxyMu.Lock()
+		oldSrv := r.proxySrv
+		r.proxySrv = nil
+		r.proxy = nil
+		r.proxyKey = ""
+		r.coverage.InlineProxy = false
+		r.proxyMu.Unlock()
+		if oldSrv != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = oldSrv.Shutdown(ctx)
+			cancel()
+		}
+		return
+	}
+	key := mode + "|" + listenAddr + "|" + upstreamURL
+	r.proxyMu.Lock()
+	if r.proxyKey == key && r.proxySrv != nil {
+		r.proxyMu.Unlock()
+		return
+	}
+	oldSrv := r.proxySrv
+	r.proxyMu.Unlock()
+
+	if oldSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = oldSrv.Shutdown(ctx)
+		cancel()
+	}
+
+	pw, err := NewProxyWAFWithInspector(r.inspector, upstreamURL)
+	if err != nil {
+		log.Printf("[agent] init proxy waf failed (%s): %v", upstreamURL, err)
+		return
+	}
+	srv := &http.Server{
+		Addr:              listenAddr,
+		Handler:           pw,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	r.proxyMu.Lock()
+	r.proxy = pw
+	r.proxySrv = srv
+	r.proxyKey = key
+	r.coverage.InlineProxy = true
+	r.proxyMu.Unlock()
+
+	go func() {
+		log.Printf("[agent] WAF Proxy listening on %s -> %s (mode: %s)", listenAddr, upstreamURL, mode)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("[agent] proxy server error: %v", err)
+		}
+	}()
+}
+
 func (r *Runner) Start(stopCh <-chan struct{}) {
 	// 1. Start Reverse Proxy WAF if configured in proxy mode
-	if r.proxy != nil && r.cfg.ListenAddr != "" {
-		srv := &http.Server{
-			Addr:              r.cfg.ListenAddr,
-			Handler:           r.proxy,
-			ReadHeaderTimeout: 10 * time.Second,
-		}
-		go func() {
-			log.Printf("[agent] WAF Proxy listening on %s -> %s (mode: %s)", r.cfg.ListenAddr, r.cfg.UpstreamURL, r.cfg.Mode)
-			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				log.Printf("[agent] proxy server error: %v", err)
-			}
-		}()
-	}
+	r.reconcileProxy(r.cfg.Mode, r.cfg.ListenAddr, r.cfg.UpstreamURL)
 
 	// 2. Start PHP Runtime Sensor IPC + provision waffer-sensor.php into detected PHP webroots
 	if r.sensorSrv != nil {
@@ -235,6 +283,7 @@ func (r *Runner) doHeartbeat() (forceScan bool) {
 		r.inspector.SetMode(resp.AgentMode)
 		r.firewall.SetEnabled(r.cfg.EnableFirewallBan && resp.AgentMode != "monitor")
 		r.coverage.FirewallBan = r.cfg.EnableFirewallBan && resp.AgentMode != "monitor"
+		r.reconcileProxy(resp.AgentMode, resp.ListenAddr, resp.UpstreamURL)
 	}
 	if len(resp.WatchPaths) > 0 {
 		// Merge explicit watch paths with auto-discovered valid paths

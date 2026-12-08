@@ -488,6 +488,24 @@ type CreatedAgentBundle struct {
 	InstallToken string             `json:"install_token"`
 }
 
+func normalizeListenAddr(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	allDigits := true
+	for _, ch := range s {
+		if ch < '0' || ch > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		return ":" + s
+	}
+	return s
+}
+
 func (s *Store) CreateAgent(p CreateAgentParams) (*CreatedAgentBundle, error) {
 	if strings.TrimSpace(p.Name) == "" {
 		return nil, errors.New("agent name is required")
@@ -495,11 +513,10 @@ func (s *Store) CreateAgent(p CreateAgentParams) (*CreatedAgentBundle, error) {
 	if p.Mode == "" {
 		p.Mode = "auto"
 	}
-	if p.ListenAddr == "" && p.Mode == "proxy" {
-		p.ListenAddr = ":8080"
-	}
-	if p.UpstreamURL == "" && p.Mode == "proxy" {
-		p.UpstreamURL = "http://127.0.0.1:80"
+	p.ListenAddr = normalizeListenAddr(p.ListenAddr)
+	p.UpstreamURL = strings.TrimSpace(p.UpstreamURL)
+	if p.Mode == "proxy" && (p.ListenAddr == "" || p.UpstreamURL == "") {
+		return nil, errors.New("listen_addr and upstream_url are required in proxy mode")
 	}
 	if len(p.WatchPaths) == 0 {
 		p.WatchPaths = []string{"/var/www"}
@@ -604,6 +621,11 @@ func (s *Store) DeleteAgent(id string) error {
 }
 
 func (s *Store) UpdateAgentConfig(id, mode, listenAddr, upstreamURL string, watchPaths []string) error {
+	listenAddr = normalizeListenAddr(listenAddr)
+	upstreamURL = strings.TrimSpace(upstreamURL)
+	if mode == "proxy" && (listenAddr == "" || upstreamURL == "") {
+		return errors.New("listen_addr and upstream_url are required in proxy mode")
+	}
 	wpJSON, _ := json.Marshal(watchPaths)
 	_, err := s.db.Exec(`UPDATE agents SET mode=?, listen_addr=?, upstream_url=?, watch_paths=? WHERE id=?`,
 		mode, listenAddr, upstreamURL, string(wpJSON), id)

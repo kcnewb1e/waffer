@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -210,10 +209,7 @@ func TestSensorBlocksMaliciousPOSTAndWebshellUpload(t *testing.T) {
 		atomic.AddInt32(&trafficCount, 1)
 	}, nil, nil)
 
-	endpoint := filepath.Join(t.TempDir(), "sensor.sock")
-	if runtime.GOOS == "windows" {
-		endpoint = "127.0.0.1:29876"
-	}
+	endpoint := "127.0.0.1:0"
 	srv := NewSensorServer(endpoint, ins)
 	stopCh := make(chan struct{})
 	defer close(stopCh)
