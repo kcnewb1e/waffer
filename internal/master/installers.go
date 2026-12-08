@@ -84,7 +84,8 @@ Nice=10
 WantedBy=multi-user.target
 EOF_SVC
   systemctl daemon-reload
-  systemctl enable --now waffer-agent
+  systemctl enable waffer-agent
+  systemctl restart waffer-agent
   echo "[4/4] Service waffer-agent aktif via systemd."
 else
   pkill -f "waffer-agent -config" >/dev/null 2>&1 || true
