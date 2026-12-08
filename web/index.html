@@ -1,36 +1,43 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Waffer - Agentic WAF Master Panel</title>
+  <title>Waffer - Agentic WAF</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <!-- Auth / First-Run Setup Screen -->
+  <!-- Auth / Initial Setup Screen -->
   <div id="auth-screen" class="auth-wrap hidden">
     <div class="auth-card">
       <div class="brand-row">
         <div class="logo-badge">W</div>
         <div>
-          <h1>Waffer</h1>
-          <p class="muted">Agentic WAF Control Plane</p>
+          <div class="brand-title">Waffer</div>
+          <div class="brand-sub">Agentic WAF Console</div>
         </div>
       </div>
       <div id="setup-form" class="hidden">
-        <h2>Setup Awal Master Panel</h2>
-        <p class="muted small">Buat password admin untuk mengamankan dashboard panel Anda.</p>
-        <label>Password Admin</label>
-        <input type="password" id="setup-pass" placeholder="Minimal 4 karakter" />
-        <label>Public URL Master (Opsional)</label>
-        <input type="text" id="setup-puburl" placeholder="https://waf.domainanda.com" />
-        <button class="btn btn-primary full" id="btn-setup" style="margin-top:16px">Simpan &amp; Masuk</button>
+        <h2>Initial Setup</h2>
+        <p class="muted small">Create an administrator password to secure your Master Panel.</p>
+        <div class="field-group">
+          <label>Admin Password</label>
+          <input type="password" id="setup-pass" placeholder="Minimum 4 characters" />
+        </div>
+        <div class="field-group">
+          <label>Master Public URL (Optional)</label>
+          <input type="text" id="setup-puburl" placeholder="https://waf.yourdomain.com" />
+        </div>
+        <button class="btn btn-primary full" id="btn-setup" style="margin-top:18px">Initialize &amp; Sign In</button>
       </div>
       <div id="login-form" class="hidden">
-        <h2>Masuk ke Master Panel</h2>
-        <label>Password Admin</label>
-        <input type="password" id="login-pass" placeholder="Masukkan password admin" />
-        <button class="btn btn-primary full" id="btn-login" style="margin-top:16px">Masuk</button>
+        <h2>Sign In</h2>
+        <p class="muted small">Enter your administrator password to continue.</p>
+        <div class="field-group">
+          <label>Admin Password</label>
+          <input type="password" id="login-pass" placeholder="Enter password" />
+        </div>
+        <button class="btn btn-primary full" id="btn-login" style="margin-top:18px">Sign In</button>
       </div>
       <div id="auth-error" class="error-msg hidden"></div>
     </div>
@@ -46,336 +53,460 @@
           <div class="brand-sub">Agentic WAF</div>
         </div>
       </div>
+
       <nav class="nav-list">
-        <button class="nav-item active" data-view="overview">Overview</button>
-        <button class="nav-item" data-view="agents">Agents &amp; Installer</button>
-        <button class="nav-item" data-view="findings">Temuan Malware / Judol</button>
-        <button class="nav-item" data-view="traffic">Trafik Serangan</button>
-        <button class="nav-item" data-view="hardening">Self-Hardening &amp; Rules</button>
-        <button class="nav-item" data-view="settings">Settings &amp; AI Key</button>
+        <button class="nav-item active" data-view="overview">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 16v-5"/><path d="M12 16V8"/><path d="M17 16v-3"/></svg>
+          <span>Overview</span>
+        </button>
+        <button class="nav-item" data-view="agents">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><circle cx="6" cy="6.5" r="1"/><circle cx="6" cy="17.5" r="1"/></svg>
+          <span>Agents</span>
+        </button>
+        <button class="nav-item" data-view="findings">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <span>Findings</span>
+        </button>
+        <button class="nav-item" data-view="traffic">
+          <svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Traffic</span>
+        </button>
+        <button class="nav-item" data-view="hardening">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span>Hardening &amp; Rules</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
       </nav>
+
       <div class="sidebar-footer">
-        <div class="live-pill"><span class="dot pulse"></span> Live Protection</div>
-        <button class="btn btn-ghost small" id="btn-logout">Keluar</button>
+        <div class="live-pill"><span class="dot pulse"></span> Live Stream</div>
+        <button class="btn btn-icon-ghost" id="btn-logout" title="Sign Out">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
       </div>
     </aside>
 
-    <main class="main-area">
-      <div class="main-inner">
-        <header class="topbar">
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-inner">
           <div>
             <h1 id="page-title">Overview</h1>
-            <p class="muted small" id="page-subtitle">Ringkasan kesehatan agent, deteksi malware/judol, dan self-hardening real-time.</p>
+            <p class="muted small" id="page-subtitle">Real-time fleet telemetry, malware detection, and autonomous hardening.</p>
           </div>
           <div class="topbar-actions">
-            <button class="btn btn-primary" id="btn-open-add-agent">+ Tambah Agent</button>
+            <button class="btn btn-primary" id="btn-open-add-agent">
+              <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              <span>Add Agent</span>
+            </button>
             <div class="notif-wrap">
-              <button class="btn btn-ghost" id="btn-notif">Notifikasi <span id="notif-badge" class="badge hidden">0</span></button>
+              <button class="btn btn-ghost" id="btn-notif" title="Notifications">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                <span id="notif-badge" class="badge hidden">0</span>
+              </button>
               <div id="notif-dropdown" class="notif-dropdown hidden">
                 <div class="notif-header">
-                  <strong>Notifikasi Terbaru</strong>
-                  <button class="btn-link" id="btn-clear-notif">Tandai dibaca</button>
+                  <strong>Notifications</strong>
+                  <button class="btn-link" id="btn-clear-notif">Mark read</button>
                 </div>
                 <div id="notif-list" class="notif-list"></div>
               </div>
             </div>
           </div>
-        </header>
+        </div>
+      </header>
 
-        <!-- VIEW: OVERVIEW -->
-        <section id="view-overview" class="view">
-          <div class="filter-bar">
-            <div class="segmented" id="granularity-tabs">
-              <button class="seg-btn" data-g="hour">Per Jam (24j)</button>
-              <button class="seg-btn active" data-g="day">Harian (30h)</button>
-              <button class="seg-btn" data-g="month">Bulanan (12b)</button>
-              <button class="seg-btn" data-g="year">Tahunan (5t)</button>
-            </div>
-            <select id="overview-agent-filter" class="select-sm">
-              <option value="">Semua Agent</option>
-            </select>
-          </div>
+      <main class="main-area">
+        <div class="main-inner">
 
-          <div class="kpi-grid">
-            <div class="kpi-card">
-              <div class="kpi-label">Total Agent</div>
-              <div class="kpi-val" id="kpi-agents">0</div>
-              <div class="kpi-sub" id="kpi-agents-sub">0 online, 0 offline</div>
+          <!-- VIEW: OVERVIEW -->
+          <section id="view-overview" class="view">
+            <div class="toolbar">
+              <div class="segmented" id="granularity-tabs">
+                <button class="seg-btn" data-g="hour">24H Hourly</button>
+                <button class="seg-btn active" data-g="day">30D Daily</button>
+                <button class="seg-btn" data-g="month">12M Monthly</button>
+                <button class="seg-btn" data-g="year">5Y Yearly</button>
+              </div>
+              <select id="overview-agent-filter" class="select-sm">
+                <option value="">All Agents</option>
+              </select>
             </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Temuan Malware / Judol</div>
-              <div class="kpi-val danger" id="kpi-findings">0</div>
-              <div class="kpi-sub">Status terbuka di server target</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Serangan Diblokir</div>
-              <div class="kpi-val warn" id="kpi-blocked">0</div>
-              <div class="kpi-sub">Total percobaan ditolak WAF</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">Self-Hardening Rules</div>
-              <div class="kpi-val ok" id="kpi-hardened">0</div>
-              <div class="kpi-sub" id="kpi-incidents-sub">0 insiden bypass dipelajari</div>
-            </div>
-          </div>
 
-          <div class="grid-2">
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-top">
+                  <span class="kpi-label">Active Fleet</span>
+                  <span class="kpi-ico kpi-ico-blue"><svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/></svg></span>
+                </div>
+                <div class="kpi-val" id="kpi-agents">0</div>
+                <div class="kpi-sub" id="kpi-agents-sub">0 online, 0 offline</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top">
+                  <span class="kpi-label">Open Findings</span>
+                  <span class="kpi-ico kpi-ico-red"><svg class="ico" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
+                </div>
+                <div class="kpi-val danger" id="kpi-findings">0</div>
+                <div class="kpi-sub">Malware, webshell &amp; judol</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top">
+                  <span class="kpi-label">Blocked Attacks</span>
+                  <span class="kpi-ico kpi-ico-amber"><svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
+                </div>
+                <div class="kpi-val warn" id="kpi-blocked">0</div>
+                <div class="kpi-sub">Intercepted malicious requests</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-top">
+                  <span class="kpi-label">Self-Hardened Rules</span>
+                  <span class="kpi-ico kpi-ico-green"><svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></span>
+                </div>
+                <div class="kpi-val ok" id="kpi-hardened">0</div>
+                <div class="kpi-sub" id="kpi-incidents-sub">0 bypass incidents patched</div>
+              </div>
+            </div>
+
+            <div class="overview-split">
+              <div class="card">
+                <div class="card-head">
+                  <h3>Threat &amp; Defense Timeline</h3>
+                  <div class="legend">
+                    <span class="leg"><i class="sw sw-block"></i>Blocked</span>
+                    <span class="leg"><i class="sw sw-find"></i>Findings</span>
+                    <span class="leg"><i class="sw sw-hard"></i>Hardened</span>
+                  </div>
+                </div>
+                <div id="chart-timeseries" class="chart-box"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h3>Threat Vectors</h3>
+                  <span class="muted small">Active window</span>
+                </div>
+                <div id="chart-categories" class="cat-list"></div>
+              </div>
+            </div>
+
             <div class="card">
               <div class="card-head">
-                <h3>Tren Serangan, Temuan &amp; Self-Hardening</h3>
-                <div class="legend">
-                  <span class="leg"><i class="sw sw-block"></i>Diblokir</span>
-                  <span class="leg"><i class="sw sw-find"></i>Malware/Judol</span>
-                  <span class="leg"><i class="sw sw-hard"></i>Self-Hardened</span>
+                <h3>Fleet Health Summary</h3>
+                <span class="muted small">Select an agent to inspect assets, coverage, and installers</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Agent</th>
+                      <th>Platform</th>
+                      <th>Status</th>
+                      <th>Memory / CPU</th>
+                      <th class="num">Open Findings</th>
+                      <th class="num">Blocked</th>
+                      <th class="num">Hardened</th>
+                    </tr>
+                  </thead>
+                  <tbody id="overview-agent-table"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: AGENTS -->
+          <section id="view-agents" class="view hidden">
+            <div id="agents-grid" class="agents-grid"></div>
+          </section>
+
+          <!-- VIEW: FINDINGS -->
+          <section id="view-findings" class="view hidden">
+            <div class="toolbar">
+              <div class="search-wrap">
+                <svg class="ico search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input id="findings-search" class="input-search" placeholder="Filter by path, filename, or rule..." />
+              </div>
+              <div class="toolbar-filters">
+                <select id="findings-filter-agent" class="select-sm"><option value="">All Agents</option></select>
+                <select id="findings-filter-cat" class="select-sm">
+                  <option value="">All Categories</option>
+                  <option value="webshell">Webshell</option>
+                  <option value="judol">Gambling / Judol</option>
+                  <option value="malware">Malware</option>
+                  <option value="obfuscation">Obfuscation</option>
+                  <option value="backdoor">Backdoor</option>
+                </select>
+                <select id="findings-filter-status" class="select-sm">
+                  <option value="open">Status: Open</option>
+                  <option value="ai_safe">Status: AI Verified Safe</option>
+                  <option value="">All Statuses</option>
+                  <option value="resolved">Status: Resolved</option>
+                  <option value="false_positive">Status: False Positive</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="bulk-bar">
+              <label class="select-all-wrap">
+                <input type="checkbox" id="findings-select-all" />
+                <span>Select all visible</span>
+                <span id="findings-count-label" class="muted small"></span>
+              </label>
+              <div id="findings-bulk-actions" class="bulk-actions hidden">
+                <span id="findings-selected-count" class="bulk-count">0 selected</span>
+                <button class="btn btn-ghost small" id="btn-bulk-ai">
+                  <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+                  <span>AI Verify</span>
+                </button>
+                <button class="btn btn-primary small" id="btn-bulk-resolve">
+                  <svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Resolve</span>
+                </button>
+                <button class="btn btn-ghost small" id="btn-bulk-fp">
+                  <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+                  <span>False Positive</span>
+                </button>
+                <button class="btn-link" id="btn-bulk-clear">Clear</button>
+              </div>
+            </div>
+
+            <div id="findings-list" class="findings-list"></div>
+          </section>
+
+          <!-- VIEW: TRAFFIC -->
+          <section id="view-traffic" class="view hidden">
+            <div class="toolbar">
+              <div class="toolbar-filters">
+                <select id="traffic-filter-agent" class="select-sm"><option value="">All Agents</option></select>
+                <select id="traffic-filter-action" class="select-sm">
+                  <option value="">All Actions</option>
+                  <option value="blocked">Blocked</option>
+                  <option value="hardened">Hardened</option>
+                  <option value="monitored">Monitored</option>
+                </select>
+              </div>
+            </div>
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Agent &amp; Time</th>
+                      <th>Source IP</th>
+                      <th>Request Target</th>
+                      <th>Vector &amp; Rule</th>
+                      <th>Action</th>
+                      <th class="num">Defense</th>
+                    </tr>
+                  </thead>
+                  <tbody id="traffic-table"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: SELF-HARDENING & RULES -->
+          <section id="view-hardening" class="view hidden">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Autonomous AI Patch History</h3>
+                  <p class="muted small" style="margin:4px 0 0">Recent bypass incidents automatically patched by the AI Self-Hardening engine.</p>
                 </div>
               </div>
-              <div id="chart-timeseries" class="chart-box"></div>
+              <div id="incidents-list" class="incidents-grid"></div>
             </div>
 
             <div class="card">
               <div class="card-head">
-                <h3>Breakdown per Jenis Temuan</h3>
-                <span class="muted small">Periode aktif</span>
+                <div>
+                  <h3>WAF Rulesets</h3>
+                  <p class="muted small" style="margin:4px 0 0">All builtin and AI-generated rules are active by default. Disable any rule below if a false positive occurs.</p>
+                </div>
+                <button class="btn btn-primary small" id="btn-open-rule-modal">
+                  <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  <span>New Custom Rule</span>
+                </button>
               </div>
-              <div id="chart-categories" class="cat-list"></div>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">
-              <h3>Ringkasan per Agent</h3>
-              <span class="muted small">Klik baris agent untuk lihat detail aset, API &amp; installer</span>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Agent</th>
-                    <th>OS</th>
-                    <th>Status</th>
-                    <th>Resource</th>
-                    <th>Temuan Open</th>
-                    <th>Serangan Diblokir</th>
-                    <th>Hardening Rules</th>
-                  </tr>
-                </thead>
-                <tbody id="overview-agent-table"></tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- VIEW: AGENTS -->
-        <section id="view-agents" class="view hidden">
-          <div id="agents-grid" class="agents-grid"></div>
-        </section>
-
-        <!-- VIEW: FINDINGS -->
-        <section id="view-findings" class="view hidden">
-          <div class="filter-bar">
-            <input id="findings-search" class="input-search" placeholder="Cari path, nama file, atau rule (misal: .min.js, wp-includes)..." />
-            <select id="findings-filter-agent" class="select-sm"><option value="">Semua Agent</option></select>
-            <select id="findings-filter-cat" class="select-sm">
-              <option value="">Semua Kategori</option>
-              <option value="webshell">Webshell</option>
-              <option value="judol">Judi Online</option>
-              <option value="malware">Malware</option>
-              <option value="obfuscation">Obfuscation</option>
-              <option value="backdoor">Backdoor</option>
-            </select>
-            <select id="findings-filter-status" class="select-sm">
-              <option value="open">Status: Open</option>
-              <option value="ai_safe">Status: AI Verified Safe</option>
-              <option value="">Semua Status</option>
-              <option value="resolved">Status: Resolved</option>
-              <option value="false_positive">Status: False Positive</option>
-            </select>
-          </div>
-
-          <div class="bulk-bar">
-            <label class="select-all-wrap">
-              <input type="checkbox" id="findings-select-all" />
-              <span>Pilih semua yang tampil</span>
-              <span id="findings-count-label" class="muted small"></span>
-            </label>
-            <div id="findings-bulk-actions" class="bulk-actions hidden">
-              <span id="findings-selected-count" class="bulk-count">0 dipilih</span>
-              <button class="btn btn-ghost small" id="btn-bulk-ai">Mass AI Cek</button>
-              <button class="btn btn-primary small" id="btn-bulk-resolve">Mass Resolve</button>
-              <button class="btn btn-ghost small" id="btn-bulk-fp">Tandai False Positive</button>
-              <button class="btn-link" id="btn-bulk-clear">Batal</button>
-            </div>
-          </div>
-
-          <div id="findings-list" class="findings-list"></div>
-        </section>
-
-        <!-- VIEW: TRAFFIC -->
-        <section id="view-traffic" class="view hidden">
-          <div class="filter-bar">
-            <select id="traffic-filter-agent" class="select-sm"><option value="">Semua Agent</option></select>
-            <select id="traffic-filter-action" class="select-sm">
-              <option value="">Semua Aksi</option>
-              <option value="blocked">Blocked</option>
-              <option value="hardened">Hardened</option>
-              <option value="monitored">Monitored</option>
-            </select>
-          </div>
-          <div class="card">
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Waktu &amp; Agent</th>
-                    <th>IP Sumber</th>
-                    <th>Request Target</th>
-                    <th>Kategori &amp; Rule</th>
-                    <th>Aksi</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody id="traffic-table"></tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- VIEW: SELF-HARDENING & RULES -->
-        <section id="view-hardening" class="view hidden">
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head">
-                <h3>Riwayat Self-Hardening (Auto-Patch)</h3>
-                <span class="muted small">Serangan lolos yang otomatis ditambal</span>
-              </div>
-              <div id="incidents-list" class="stack-list"></div>
-            </div>
-            <div class="card">
-              <div class="card-head">
-                <h3>Tambah Rule Manual</h3>
-              </div>
-              <div class="form-grid">
-                <input id="rule-name" placeholder="Nama rule (misal: Blokir Admin Path)" />
-                <select id="rule-agent"><option value="*">Semua Agent (*)</option></select>
-                <select id="rule-field">
-                  <option value="any">Field: Any</option>
-                  <option value="path">Field: Path</option>
-                  <option value="query">Field: Query</option>
-                  <option value="body">Field: Body</option>
-                  <option value="user_agent">Field: User-Agent</option>
-                </select>
-                <input id="rule-prefix" placeholder="Path prefix opsional (misal: /api/upload)" />
-                <input id="rule-pattern" placeholder="Regex / teks payload berbahaya" />
-                <button class="btn btn-primary" id="btn-add-rule">Simpan Rule</button>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Rule</th>
+                      <th>Scope</th>
+                      <th>Origin</th>
+                      <th>Match Pattern</th>
+                      <th class="num">Hits</th>
+                      <th>State</th>
+                      <th class="num">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="rules-table"></tbody>
+                </table>
               </div>
             </div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Daftar WAF Rules Aktif</h3></div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Nama Rule</th>
-                    <th>Scope</th>
-                    <th>Sumber</th>
-                    <th>Pattern</th>
-                    <th>Hit</th>
-                    <th>Status</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody id="rules-table"></tbody>
-              </table>
-            </div>
-          </div>
-        </section>
+          </section>
 
-        <!-- VIEW: SETTINGS -->
-        <section id="view-settings" class="view hidden">
-          <div class="card max-w-640">
-            <h3>Konfigurasi Master &amp; External AI Engine</h3>
-            <p class="muted small">API Key AI hanya disimpan di Master Panel. Digunakan untuk membuat rule self-hardening saat terjadi bypass dan analisis temuan kode.</p>
-            <div class="form-stack">
-              <label>Public URL Master Panel (dipakai pada script installer)</label>
-              <input id="set-puburl" placeholder="https://waf.domainanda.com" />
-
-              <label>Provider AI Eksternal</label>
-              <select id="set-provider">
-                <option value="gemini">Google Gemini</option>
-                <option value="openai">OpenAI</option>
-                <option value="anthropic">Anthropic Claude</option>
-                <option value="custom">Custom OpenAI-Compatible (OpenRouter / Groq / Ollama)</option>
-              </select>
-
-              <label>Model AI</label>
-              <input id="set-model" placeholder="gemini-2.5-flash / gpt-4o-mini / claude-3-5-haiku-latest" />
-
-              <label>Custom Base URL (Opsional)</label>
-              <input id="set-baseurl" placeholder="Kosongkan untuk default provider" />
-
-              <label>API Key AI <span id="key-status" class="muted small"></span></label>
-              <input id="set-apikey" type="password" placeholder="Masukkan API key baru (kosongkan jika tidak diubah)" />
-
-              <label class="check-row"><input type="checkbox" id="set-autoharden" /> Aktifkan AI Self-Hardening Otomatis</label>
-
-              <div class="btn-row">
-                <button class="btn btn-primary" id="btn-save-settings">Simpan Konfigurasi</button>
-                <button class="btn btn-ghost" id="btn-test-ai">Test Koneksi AI</button>
+          <!-- VIEW: SETTINGS -->
+          <section id="view-settings" class="view hidden">
+            <div class="settings-grid">
+              <div class="card">
+                <div class="card-head">
+                  <h3>Master Endpoint</h3>
+                </div>
+                <p class="muted small">Public URL embedded inside Linux and Windows agent installers.</p>
+                <div class="form-stack" style="margin-top:14px">
+                  <div class="field-group">
+                    <label>Master Public URL</label>
+                    <input id="set-puburl" placeholder="https://waf.yourdomain.com" />
+                  </div>
+                </div>
               </div>
-              <div id="settings-msg" class="small"></div>
+
+              <div class="card">
+                <div class="card-head">
+                  <h3>External AI Engine</h3>
+                </div>
+                <p class="muted small">Stored exclusively on Master. Powers autonomous self-hardening and finding verification.</p>
+                <div class="form-stack" style="margin-top:14px">
+                  <div class="grid-2-tight">
+                    <div class="field-group">
+                      <label>Provider</label>
+                      <select id="set-provider">
+                        <option value="gemini">Google Gemini</option>
+                        <option value="openai">OpenAI</option>
+                        <option value="anthropic">Anthropic Claude</option>
+                        <option value="custom">Custom OpenAI-Compatible</option>
+                      </select>
+                    </div>
+                    <div class="field-group">
+                      <label>Model</label>
+                      <input id="set-model" placeholder="gemini-2.5-flash / gpt-4o-mini" />
+                    </div>
+                  </div>
+                  <div class="field-group">
+                    <label>Custom Base URL (Optional)</label>
+                    <input id="set-baseurl" placeholder="Leave blank for provider default" />
+                  </div>
+                  <div class="field-group">
+                    <label>API Key <span id="key-status" class="muted small"></span></label>
+                    <input id="set-apikey" type="password" placeholder="Enter new API key (leave blank to keep current)" />
+                  </div>
+                  <label class="check-row"><input type="checkbox" id="set-autoharden" /> Enable autonomous AI self-hardening</label>
+
+                  <div class="btn-row" style="margin-top:6px">
+                    <button class="btn btn-primary" id="btn-save-settings">Save Settings</button>
+                    <button class="btn btn-ghost" id="btn-test-ai">
+                      <svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                      <span>Test AI Connection</span>
+                    </button>
+                  </div>
+                  <div id="settings-msg" class="small"></div>
+                </div>
+              </div>
             </div>
-          </div>
-        </section>
-      </div>
-    </main>
+          </section>
+
+        </div>
+      </main>
+    </div>
   </div>
 
   <!-- MODAL: ADD AGENT & ONE-CLICK INSTALLER -->
   <div id="modal-agent" class="modal hidden">
     <div class="modal-card">
       <div class="modal-head">
-        <h3 id="modal-agent-title">Tambah Agent Baru</h3>
+        <h3 id="modal-agent-title">Add New Agent</h3>
         <button class="btn-close" id="btn-close-agent-modal">&times;</button>
       </div>
       <div id="agent-create-form" class="form-stack">
-        <label>Nama Web / API</label>
-        <input id="ag-name" placeholder="misal: web-toko-prod" />
-        <label>Mode Proteksi</label>
-        <select id="ag-mode">
-          <option value="auto" selected>Zero-Config Comprehensive (PHP Sensor + Log Watcher + Scanner)</option>
-          <option value="monitor">Monitor Only (Semua Sensor Aktif Tanpa Blokir)</option>
-          <option value="proxy">Inline Reverse Proxy WAF (Port Redirect untuk Node/Go/Docker)</option>
-        </select>
+        <div class="field-group">
+          <label>Application / Domain Name</label>
+          <input id="ag-name" placeholder="e.g. prod-blog-main" />
+        </div>
+        <div class="field-group">
+          <label>Protection Mode</label>
+          <select id="ag-mode">
+            <option value="auto" selected>Zero-Config Auto (PHP Sensor + Log Watcher + Scanner)</option>
+            <option value="monitor">Monitor Only (Detect &amp; Log without Blocking)</option>
+            <option value="proxy">Inline Reverse Proxy (Dedicated Port for Node/Go/Docker)</option>
+          </select>
+        </div>
         <div id="ag-proxy-fields" class="grid-2-tight hidden">
-          <div>
-            <label>Listen Port WAF</label>
+          <div class="field-group">
+            <label>WAF Listen Port</label>
             <input id="ag-listen" value=":8080" />
           </div>
-          <div>
-            <label>Upstream Web Server</label>
+          <div class="field-group">
+            <label>Upstream App URL</label>
             <input id="ag-upstream" value="http://127.0.0.1:80" />
           </div>
         </div>
-        <label>Folder Webroot / API (opsional, otomatis dideteksi jika kosong)</label>
-        <input id="ag-paths" value="" placeholder="Kosongkan untuk auto-detect atau isi misal /var/www/cawantua.net/public" />
-        <button class="btn btn-primary" id="btn-submit-agent">Buat Agent &amp; Generate Installer</button>
+        <div class="field-group">
+          <label>Webroot / API Paths (Optional - auto-detected if empty)</label>
+          <input id="ag-paths" value="" placeholder="Leave blank for auto-discovery or enter /var/www/site" />
+        </div>
+        <button class="btn btn-primary" id="btn-submit-agent" style="margin-top:6px">Create Agent &amp; Generate Installer</button>
       </div>
+
       <div id="agent-install-result" class="hidden form-stack">
-        <div class="ok-banner">Agent berhasil dibuat dengan identifier unik!</div>
+        <div class="ok-banner">Agent provisioned with unique credentials.</div>
         <div class="installer-box">
-          <div class="installer-title">Linux (1-Baris Command Terminal)</div>
+          <div class="installer-title">Linux (One-Line Command)</div>
           <code id="inst-linux-cmd"></code>
-          <button class="btn btn-ghost small copy-btn" data-copy="inst-linux-cmd">Salin Command Linux</button>
+          <button class="btn btn-ghost small copy-btn" data-copy="inst-linux-cmd">Copy Linux Command</button>
         </div>
         <div class="installer-box">
-          <div class="installer-title">Windows (PowerShell Administrator)</div>
+          <div class="installer-title">Windows (PowerShell / 1-Click .bat)</div>
           <code id="inst-win-cmd"></code>
           <div class="btn-row">
-            <button class="btn btn-ghost small copy-btn" data-copy="inst-win-cmd">Salin PowerShell</button>
-            <a id="inst-win-bat" class="btn btn-primary small" href="#" download>Download 1-Click Installer (.bat)</a>
+            <button class="btn btn-ghost small copy-btn" data-copy="inst-win-cmd">Copy PowerShell</button>
+            <a id="inst-win-bat" class="btn btn-primary small" href="#" download>Download .bat</a>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD CUSTOM RULE -->
+  <div id="modal-rule" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>New Custom Rule</h3>
+        <button class="btn-close" id="btn-close-rule-modal">&times;</button>
+      </div>
+      <div class="form-stack">
+        <div class="field-group">
+          <label>Rule Name</label>
+          <input id="rule-name" placeholder="e.g. Block Admin Brute Scanner" />
+        </div>
+        <div class="grid-2-tight">
+          <div class="field-group">
+            <label>Target Agent</label>
+            <select id="rule-agent"><option value="*">All Agents (*)</option></select>
+          </div>
+          <div class="field-group">
+            <label>Inspect Field</label>
+            <select id="rule-field">
+              <option value="any">Any Field</option>
+              <option value="path">Request Path</option>
+              <option value="query">Query String</option>
+              <option value="body">Request Body</option>
+              <option value="user_agent">User-Agent</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-group">
+          <label>Path Prefix (Optional)</label>
+          <input id="rule-prefix" placeholder="e.g. /api/upload" />
+        </div>
+        <div class="field-group">
+          <label>Regex / Substring Pattern</label>
+          <input id="rule-pattern" placeholder="e.g. (?i)(sqlmap|nikto|acunetix)" />
+        </div>
+        <button class="btn btn-primary" id="btn-add-rule" style="margin-top:6px">Save &amp; Deploy Rule</button>
       </div>
     </div>
   </div>
@@ -384,7 +515,7 @@
   <div id="modal-detail" class="modal hidden">
     <div class="modal-card modal-lg">
       <div class="modal-head">
-        <h3 id="detail-title">Detail Agent</h3>
+        <h3 id="detail-title">Agent Details</h3>
         <button class="btn-close" id="btn-close-detail">&times;</button>
       </div>
       <div id="detail-body" class="form-stack"></div>
@@ -395,7 +526,7 @@
   <div id="modal-finding" class="modal hidden">
     <div class="modal-card modal-lg">
       <div class="modal-head">
-        <h3 id="fmodal-title">Detail Temuan</h3>
+        <h3 id="fmodal-title">Finding Details</h3>
         <button class="btn-close" id="btn-close-finding">&times;</button>
       </div>
       <div id="fmodal-body" class="form-stack"></div>
