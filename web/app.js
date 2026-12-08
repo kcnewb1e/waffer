@@ -25,18 +25,61 @@ const ICONS = {
   server: '<svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/></svg>',
 };
 
+let lastClickBtn = null;
+let lastClickAt = 0;
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.btn, .btn-icon-ghost, .seg-btn, .nav-item');
+  if (!btn) return;
+  lastClickBtn = btn;
+  lastClickAt = Date.now();
+  btn.classList.remove('is-clicked');
+  void btn.offsetWidth; // restart ripple cleanly
+  btn.classList.add('is-clicked');
+  setTimeout(() => btn.classList.remove('is-clicked'), 340);
+}, true);
+
 async function api(url, opts = {}) {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-    ...opts,
-  });
-  if (res.status === 401 && !url.includes('/auth/')) {
-    showAuth(true, false);
-    throw new Error('Unauthorized');
+  let activeBtn = null;
+  if (lastClickBtn && Date.now() - lastClickAt < 80 && opts.method && opts.method !== 'GET') {
+    activeBtn = lastClickBtn;
+    activeBtn.classList.add('is-loading');
+    activeBtn.disabled = true;
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data;
+  try {
+    const res = await fetch(url, {
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+      ...opts,
+    });
+    if (res.status === 401 && !url.includes('/auth/')) {
+      showAuth(true, false);
+      throw new Error('Unauthorized');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (activeBtn) {
+        activeBtn.classList.add('is-err');
+        setTimeout(() => activeBtn.classList.remove('is-err'), 450);
+      }
+      throw new Error(data.error || `HTTP ${res.status}`);
+    }
+    if (activeBtn) {
+      activeBtn.classList.add('is-done');
+      setTimeout(() => activeBtn.classList.remove('is-done'), 500);
+    }
+    return data;
+  } catch (err) {
+    if (activeBtn) {
+      activeBtn.classList.add('is-err');
+      setTimeout(() => activeBtn.classList.remove('is-err'), 450);
+    }
+    throw err;
+  } finally {
+    if (activeBtn) {
+      activeBtn.classList.remove('is-loading');
+      activeBtn.disabled = false;
+    }
+  }
 }
 
 function esc(s) {
