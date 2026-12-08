@@ -41,10 +41,13 @@ document.addEventListener('click', (e) => {
   if (!btn) return;
   lastClickBtn = btn;
   lastClickAt = Date.now();
-  btn.classList.remove('is-clicked');
-  void btn.offsetWidth; // restart ripple cleanly
-  btn.classList.add('is-clicked');
-  setTimeout(() => btn.classList.remove('is-clicked'), 340);
+  requestAnimationFrame(() => {
+    btn.classList.remove('is-clicked');
+    requestAnimationFrame(() => {
+      btn.classList.add('is-clicked');
+      setTimeout(() => btn.classList.remove('is-clicked'), 340);
+    });
+  });
 }, true);
 
 async function api(url, opts = {}) {
@@ -568,8 +571,31 @@ document.querySelectorAll('.copy-btn').forEach((b) => {
 });
 
 window.copyText = async (txt) => {
-  await navigator.clipboard.writeText(txt);
-  toast('Copied', 'Copied to clipboard.', 'info');
+  if (!txt) {
+    toast('Nothing to Copy', 'This field is empty.', 'info');
+    return;
+  }
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(txt);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (!ok) throw new Error('Clipboard copy failed');
+    }
+    toast('Copied', 'Copied to clipboard.', 'info');
+  } catch (e) {
+    toast('Copy Failed', e.message || 'Browser blocked clipboard access.', 'high');
+  }
 };
 
 // Findings + Bulk Selection
@@ -820,7 +846,7 @@ function renderTrafficTable() {
   tb.innerHTML = slice.map((t) => {
     const fullReq = `${t.method} ${t.path}${t.query ? '?' + t.query : ''}`;
     return `
-      <tr class="clickable" onclick="inspectTraffic('${esc(t.id)}')">
+      <tr class="clickable" data-tid="${esc(t.id)}">
         <td><strong>${esc(t.agent_name)}</strong><div class="small muted">${fmtTime(t.created_at)}</div></td>
         <td><code>${esc(t.source_ip)}</code></td>
         <td>
@@ -834,9 +860,9 @@ function renderTrafficTable() {
         <td><span class="pill pill-${esc(t.action)}">${esc(t.action)}</span></td>
         <td class="num">
           <div class="btn-row" style="justify-content:flex-end">
-            <button class="btn btn-ghost small" data-tip="Inspect full request headers and response" onclick="event.stopPropagation(); inspectTraffic('${esc(t.id)}')">${ICONS.eye}<span>Inspect</span></button>
+            <button type="button" class="btn-icon-ghost btn-ico-box" data-tact="inspect" data-tid="${esc(t.id)}" data-tip="Inspect request headers &amp; response">${ICONS.eye}</button>
             ${(t.action === 'monitored' || t.action === 'shadow')
-              ? `<button class="btn btn-primary small" data-tip="Generate a blocking rule from this request via AI" onclick="event.stopPropagation(); hardenTraffic('${esc(t.id)}')">${ICONS.shield}<span>AI Harden</span></button>`
+              ? `<button type="button" class="btn btn-primary small" data-tact="harden" data-tid="${esc(t.id)}" data-tip="Generate a blocking rule from this request via AI">${ICONS.shield}<span>AI Harden</span></button>`
               : ''}
           </div>
         </td>
@@ -846,6 +872,19 @@ function renderTrafficTable() {
 
   $('traffic-pager').innerHTML = renderPagerHtml(filtered.length, state.trafficPage, totalPages, 'setTrafficPage');
 }
+
+$('traffic-table').onclick = (e) => {
+  const actBtn = e.target.closest('[data-tact]');
+  if (actBtn) {
+    e.stopPropagation();
+    const id = actBtn.dataset.tid;
+    if (actBtn.dataset.tact === 'harden') hardenTraffic(id);
+    else if (actBtn.dataset.tact === 'inspect') inspectTraffic(id);
+    return;
+  }
+  const row = e.target.closest('tr[data-tid]');
+  if (row) inspectTraffic(row.dataset.tid);
+};
 
 window.setTrafficPage = (p) => { state.trafficPage = p; renderTrafficTable(); };
 
@@ -1080,7 +1119,7 @@ function renderIncidentsTable() {
 
   const tb = $('incidents-table');
   tb.innerHTML = slice.length ? slice.map((i) => `
-    <tr class="clickable" onclick="inspectIncident('${esc(i.id)}')">
+    <tr class="clickable" data-iid="${esc(i.id)}">
       <td class="small muted">${fmtTime(i.detected_at)}</td>
       <td>
         <div><strong>${esc(i.agent_name || i.agent_id)}</strong></div>
@@ -1095,15 +1134,18 @@ function renderIncidentsTable() {
         <div class="small" style="color:#34d399;margin-top:4px">${esc(i.engine_used)} &bull; <code>${esc(i.generated_rule_id)}</code></div>
       </td>
       <td class="num">
-        <button class="btn btn-ghost small" data-tip="Inspect full payload and AI patch rationale" onclick="event.stopPropagation(); inspectIncident('${esc(i.id)}')">
-          ${ICONS.eye}<span>Inspect</span>
-        </button>
+        <button type="button" class="btn-icon-ghost btn-ico-box" data-iact="inspect" data-iid="${esc(i.id)}" data-tip="Inspect full payload &amp; AI patch rationale">${ICONS.eye}</button>
       </td>
     </tr>
   `).join('') : '<tr><td colspan="5" class="muted">No AI patch history entries match the current filter.</td></tr>';
 
   $('inc-pager').innerHTML = renderPagerHtml(filtered.length, state.incPage, totalPages, 'setIncPage');
 }
+
+$('incidents-table').onclick = (e) => {
+  const row = e.target.closest('[data-iid]');
+  if (row) inspectIncident(row.dataset.iid);
+};
 
 function renderAuditTable() {
   const logs = state.auditLogs;
@@ -1377,5 +1419,16 @@ function connectSSE() {
   document.addEventListener('click', hideTip);
   window.addEventListener('scroll', hideTip, true);
 })();
+
+document.querySelectorAll('.modal').forEach((m) => {
+  m.addEventListener('click', (e) => {
+    if (e.target === m) m.classList.add('hidden');
+  });
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal:not(.hidden)').forEach((m) => m.classList.add('hidden'));
+  }
+});
 
 checkAuth();
