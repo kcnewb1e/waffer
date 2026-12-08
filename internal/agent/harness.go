@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -132,25 +133,32 @@ func (ins *Inspector) InspectPre(req RecentRequest, fromLog bool) (blocked bool,
 		ins.markSeen(req.SourceIP, req.Method, req.Path, req.Query)
 
 		if ins.onTraffic != nil {
+			var respHdrs, respBody string
+			if action == "blocked" || action == "hardened" {
+				respHdrs = "HTTP/1.1 403 Forbidden\nContent-Type: application/json"
+				respBody = fmt.Sprintf("{\n  \"blocked_by\": \"Waffer Agentic WAF\",\n  \"rule\": %q,\n  \"category\": %q\n}", rule.Name, rule.Category)
+			}
 			ins.onTraffic(shared.TrafficEvent{
-				AgentID:       ins.agentID,
-				SourceIP:      req.SourceIP,
-				Method:        req.Method,
-				Path:          req.Path,
-				Query:         trunc(req.Query, 400),
-				UserAgent:     trunc(req.UserAgent, 200),
-				HeadersSample: trunc(req.HeadersSample, 400),
-				BodySample:    trunc(req.BodySample, 600),
-				Category:      rule.Category,
-				Severity:      rule.Severity,
-				Action:        action,
-				RuleID:        rule.ID,
-				RuleName:      rule.Name,
-				RuleVersion:   rule.Version,
-				MatchedField:  mField,
-				MatchedSample: mSample,
-				StatusCode:    status,
-				CreatedAt:     time.Now().UTC(),
+				AgentID:         ins.agentID,
+				SourceIP:        req.SourceIP,
+				Method:          req.Method,
+				Path:            req.Path,
+				Query:           trunc(req.Query, 1024),
+				UserAgent:       trunc(req.UserAgent, 300),
+				HeadersSample:   trunc(req.HeadersSample, 4096),
+				BodySample:      trunc(req.BodySample, 4096),
+				Category:        rule.Category,
+				Severity:        rule.Severity,
+				Action:          action,
+				RuleID:          rule.ID,
+				RuleName:        rule.Name,
+				RuleVersion:     rule.Version,
+				MatchedField:    mField,
+				MatchedSample:   mSample,
+				StatusCode:      status,
+				ResponseHeaders: respHdrs,
+				ResponseSample:  respBody,
+				CreatedAt:       time.Now().UTC(),
 			})
 		}
 
@@ -223,11 +231,23 @@ func (ins *Inspector) RecordRecent(rr RecentRequest) {
 
 // EvaluatePostResponse checks an allowed request's response for leaks, 500 errors, reflected XSS, or evasion payloads.
 func (ins *Inspector) EvaluatePostResponse(rr RecentRequest, status int, contentType, respBody string) {
+	ins.EvaluatePostResponseDetailed(rr, status, "", contentType, respBody)
+}
+
+// EvaluatePostResponseDetailed is like EvaluatePostResponse and preserves captured response headers when available.
+func (ins *Inspector) EvaluatePostResponseDetailed(rr RecentRequest, status int, respHeaders, contentType, respBody string) {
 	if ins.onIncident == nil {
 		return
 	}
 	rr.Status = status
 	ins.RecordRecent(rr)
+
+	if respHeaders == "" && contentType != "" {
+		respHeaders = "Content-Type: " + contentType
+	}
+	if status > 0 && respHeaders != "" && !strings.HasPrefix(strings.ToUpper(respHeaders), "HTTP/") {
+		respHeaders = fmt.Sprintf("HTTP/1.1 %d %s\n%s", status, http.StatusText(status), respHeaders)
+	}
 
 	triggerType := ""
 	if rxResponseLeak.MatchString(respBody) {
@@ -248,21 +268,25 @@ func (ins *Inspector) EvaluatePostResponse(rr RecentRequest, status int, content
 				triggerType = "evasion_suspect"
 				if ins.onTraffic != nil {
 					ins.onTraffic(shared.TrafficEvent{
-						AgentID:       ins.agentID,
-						SourceIP:      rr.SourceIP,
-						Method:        rr.Method,
-						Path:          rr.Path,
-						Query:         trunc(rr.Query, 400),
-						UserAgent:     trunc(rr.UserAgent, 200),
-						HeadersSample: trunc(rr.HeadersSample, 400),
-						BodySample:    trunc(rr.BodySample, 600),
-						Category:      "evasion_suspect",
-						Severity:      "medium",
-						Action:        "monitored",
-						RuleID:        "heuristic_evasion",
-						RuleName:      "Heuristic Evasion / Bypass Suspect",
-						StatusCode:    status,
-						CreatedAt:     time.Now().UTC(),
+						AgentID:         ins.agentID,
+						SourceIP:        rr.SourceIP,
+						Method:          rr.Method,
+						Path:            rr.Path,
+						Query:           trunc(rr.Query, 1024),
+						UserAgent:       trunc(rr.UserAgent, 300),
+						HeadersSample:   trunc(rr.HeadersSample, 4096),
+						BodySample:      trunc(rr.BodySample, 4096),
+						Category:        "evasion_suspect",
+						Severity:        "medium",
+						Action:          "monitored",
+						RuleID:          "heuristic_evasion",
+						RuleName:        "Heuristic Evasion / Bypass Suspect",
+						MatchedField:    "payload",
+						MatchedSample:   trunc(m, 200),
+						StatusCode:      status,
+						ResponseHeaders: trunc(respHeaders, 4096),
+						ResponseSample:  trunc(respBody, 4096),
+						CreatedAt:       time.Now().UTC(),
 					})
 				}
 			}

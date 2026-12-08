@@ -9,6 +9,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -254,10 +255,10 @@ func (p *ProxyWAF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		SourceIP:      srcIP,
 		Method:        r.Method,
 		Path:          r.URL.Path,
-		Query:         trunc(rawQuery, 500),
-		UserAgent:     trunc(ua, 200),
-		HeadersSample: trunc(headersStr, 500),
-		BodySample:    trunc(bodyStr, 1000),
+		Query:         trunc(rawQuery, 1024),
+		UserAgent:     trunc(ua, 300),
+		HeadersSample: trunc(headersStr, 4096),
+		BodySample:    trunc(bodyStr, 4096),
 	}
 
 	if blocked, matchedRule := p.inspector.InspectPre(rr, false); blocked {
@@ -274,7 +275,7 @@ func (p *ProxyWAF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec := &responseRecorder{ResponseWriter: w, status: http.StatusOK}
 	p.proxy.ServeHTTP(rec, r)
 
-	p.inspector.EvaluatePostResponse(rr, rec.status, rec.Header().Get("Content-Type"), rec.buf.String())
+	p.inspector.EvaluatePostResponseDetailed(rr, rec.status, flattenHeaders(rec.Header()), rec.Header().Get("Content-Type"), rec.buf.String())
 }
 
 func (p *ProxyWAF) CorrelateFileDrop(filePath string) {
@@ -305,21 +306,28 @@ func (r *responseRecorder) Write(b []byte) (int, error) {
 }
 
 func flattenHeaders(h http.Header) string {
+	keys := make([]string, 0, len(h))
+	for k := range h {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 	var b strings.Builder
-	for k, vals := range h {
+	for _, k := range keys {
+		vals := h[k]
 		lk := strings.ToLower(k)
-		if lk == "cookie" || lk == "authorization" {
-			continue
-		}
 		b.WriteString(k)
 		b.WriteString(": ")
-		b.WriteString(strings.Join(vals, ","))
+		if lk == "cookie" || lk == "authorization" || lk == "set-cookie" {
+			b.WriteString("[REDACTED]")
+		} else {
+			b.WriteString(strings.Join(vals, ", "))
+		}
 		b.WriteString("\n")
-		if b.Len() > 600 {
+		if b.Len() >= 4096 {
 			break
 		}
 	}
-	return b.String()
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func extractIP(r *http.Request) string {

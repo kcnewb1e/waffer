@@ -13,6 +13,9 @@ const state = {
   auditLogs: [],
   incPage: 1,
   audPage: 1,
+  trafficEvents: [],
+  trafficPage: 1,
+  tmodalTab: 'req',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -774,6 +777,11 @@ window.analyzeFinding = async (id, refreshModal = false) => {
 ['traffic-filter-agent', 'traffic-filter-action'].forEach((id) => {
   $(id).onchange = loadTraffic;
 });
+$('traffic-search').oninput = () => {
+  state.trafficPage = 1;
+  renderTrafficTable();
+};
+$('btn-close-traffic').onclick = () => $('modal-traffic').classList.add('hidden');
 
 async function loadTraffic() {
   const q = new URLSearchParams({
@@ -781,30 +789,243 @@ async function loadTraffic() {
     action: $('traffic-filter-action').value,
   });
   const data = await api('/api/traffic?' + q.toString());
-  const tb = $('traffic-table');
-  const rows = data.events || [];
-  if (!rows.length) {
-    tb.innerHTML = '<tr><td colspan="6" class="muted">No malicious traffic events recorded.</td></tr>';
-    return;
-  }
-  tb.innerHTML = rows.map((t) => `
-    <tr>
-      <td><strong>${esc(t.agent_name)}</strong><div class="small muted">${fmtTime(t.created_at)}</div></td>
-      <td><code>${esc(t.source_ip)}</code></td>
-      <td><code class="code-inline" title="${esc(t.method + ' ' + t.path + (t.query ? '?' + t.query : ''))}">${esc(t.method)} ${esc(t.path)}${t.query ? '?' + esc(t.query) : ''}</code></td>
-      <td><span class="pill pill-${esc(t.severity)}">${esc(t.category)}</span><div class="small muted" style="margin-top:4px">${esc(t.rule_name)} ${t.rule_version ? 'v' + t.rule_version : ''} ${t.matched_field ? '&bull; ' + esc(t.matched_field) : ''}</div></td>
-      <td><span class="pill pill-${esc(t.action)}">${esc(t.action)}</span></td>
-      <td class="num">${(t.action === 'monitored' || t.action === 'shadow')
-        ? `<button class="btn btn-ghost small" data-tip="Generate a blocking rule from this request via AI" onclick="hardenTraffic('${esc(t.id)}')">${ICONS.shield}<span>AI Harden</span></button>`
-        : `<span class="muted small" style="display:inline-flex;align-items:center;gap:4px">${ICONS.check}Protected</span>`}</td>
-    </tr>
-  `).join('');
+  state.trafficEvents = data.events || [];
+  state.trafficPage = 1;
+  renderTrafficTable();
 }
 
-window.hardenTraffic = async (id) => {
+function renderTrafficTable() {
+  const term = ($('traffic-search').value || '').trim().toLowerCase();
+  const filtered = state.trafficEvents.filter((t) => {
+    if (!term) return true;
+    return (t.source_ip || '').toLowerCase().includes(term) ||
+      (t.path || '').toLowerCase().includes(term) ||
+      (t.query || '').toLowerCase().includes(term) ||
+      (t.rule_name || '').toLowerCase().includes(term) ||
+      (t.headers_sample || '').toLowerCase().includes(term) ||
+      (t.body_sample || '').toLowerCase().includes(term);
+  });
+
+  const perPage = 15;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+  state.trafficPage = Math.min(Math.max(1, state.trafficPage), totalPages);
+  const start = (state.trafficPage - 1) * perPage;
+  const slice = filtered.slice(start, start + perPage);
+
+  const tb = $('traffic-table');
+  if (!slice.length) {
+    tb.innerHTML = '<tr><td colspan="6" class="muted">No malicious traffic events match the current filter.</td></tr>';
+    $('traffic-pager').innerHTML = '';
+    return;
+  }
+  tb.innerHTML = slice.map((t) => {
+    const fullReq = `${t.method} ${t.path}${t.query ? '?' + t.query : ''}`;
+    return `
+      <tr class="clickable" onclick="inspectTraffic('${esc(t.id)}')">
+        <td><strong>${esc(t.agent_name)}</strong><div class="small muted">${fmtTime(t.created_at)}</div></td>
+        <td><code>${esc(t.source_ip)}</code></td>
+        <td>
+          <code class="code-inline" title="${esc(fullReq)}">${esc(fullReq)}</code>
+          ${t.status_code > 0 ? `<div style="margin-top:4px"><span class="pill ${t.status_code >= 500 ? 'pill-critical' : (t.status_code === 403 ? 'pill-blocked' : 'pill-info')}">HTTP ${t.status_code}</span></div>` : ''}
+        </td>
+        <td>
+          <span class="pill pill-${esc(t.severity)}">${esc(t.category)}</span>
+          <div class="small muted" style="margin-top:4px">${esc(t.rule_name)} ${t.rule_version ? 'v' + t.rule_version : ''} ${t.matched_field ? '&bull; ' + esc(t.matched_field) : ''}</div>
+        </td>
+        <td><span class="pill pill-${esc(t.action)}">${esc(t.action)}</span></td>
+        <td class="num">
+          <div class="btn-row" style="justify-content:flex-end">
+            <button class="btn btn-ghost small" data-tip="Inspect full request headers and response" onclick="event.stopPropagation(); inspectTraffic('${esc(t.id)}')">${ICONS.eye}<span>Inspect</span></button>
+            ${(t.action === 'monitored' || t.action === 'shadow')
+              ? `<button class="btn btn-primary small" data-tip="Generate a blocking rule from this request via AI" onclick="event.stopPropagation(); hardenTraffic('${esc(t.id)}')">${ICONS.shield}<span>AI Harden</span></button>`
+              : ''}
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  $('traffic-pager').innerHTML = renderPagerHtml(filtered.length, state.trafficPage, totalPages, 'setTrafficPage');
+}
+
+window.setTrafficPage = (p) => { state.trafficPage = p; renderTrafficTable(); };
+
+function formatHeadersKV(raw, fallbackLines = []) {
+  const lines = (raw || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const all = lines.length ? lines : fallbackLines.filter(Boolean);
+  if (!all.length) {
+    return '<div class="muted small">No headers recorded for this event.</div>';
+  }
+  return all.map((line) => {
+    const idx = line.indexOf(':');
+    if (idx <= 0) {
+      return `<div class="http-kv-row"><span class="http-v">${esc(line)}</span></div>`;
+    }
+    const k = line.slice(0, idx).trim();
+    const v = line.slice(idx + 1).trim();
+    const redacted = v === '[REDACTED]';
+    return `<div class="http-kv-row"><span class="http-k">${esc(k)}:</span><span class="http-v ${redacted ? 'is-redacted' : ''}">${esc(v)}</span></div>`;
+  }).join('');
+}
+
+function prettyBody(raw) {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    try { return JSON.stringify(JSON.parse(trimmed), null, 2); } catch (_) {}
+  }
+  return raw;
+}
+
+function buildCurlCommand(t) {
+  const path = `${t.path || '/'}${t.query ? '?' + t.query : ''}`;
+  const safePath = path.replace(/'/g, `'\\''`);
+  let cmd = `curl -i -X ${t.method || 'GET'} 'https://TARGET_HOST${safePath}'`;
+  const lines = (t.headers_sample || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const k = line.slice(0, idx).trim();
+    const v = line.slice(idx + 1).trim();
+    if (v === '[REDACTED]' || k.toLowerCase() === 'host' || k.toLowerCase() === 'content-length') continue;
+    cmd += ` \\\n  -H '${k.replace(/'/g, `'\\''`)}: ${v.replace(/'/g, `'\\''`)}'`;
+  }
+  if (t.body_sample) {
+    cmd += ` \\\n  --data-raw '${t.body_sample.replace(/'/g, `'\\''`)}'`;
+  }
+  return cmd;
+}
+
+window.switchTrafficModalTab = (tab) => {
+  state.tmodalTab = tab;
+  document.querySelectorAll('#tmodal-tabs .seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.ttab === tab);
+  });
+  const reqPane = $('tmodal-pane-req');
+  const respPane = $('tmodal-pane-resp');
+  if (reqPane) reqPane.classList.toggle('hidden', tab !== 'req');
+  if (respPane) respPane.classList.toggle('hidden', tab !== 'resp');
+};
+
+window.inspectTraffic = (id, keepTab = false) => {
+  const t = state.trafficEvents.find((x) => x.id === id);
+  if (!t) return;
+  if (!keepTab) state.tmodalTab = 'req';
+
+  const fullPath = `${t.path || '/'}${t.query ? '?' + t.query : ''}`;
+  const reqHdrRaw = (t.headers_sample || '').trim() || (t.user_agent ? `User-Agent: ${t.user_agent}` : '');
+  const respHdrFallback = t.status_code > 0
+    ? [`HTTP/1.1 ${t.status_code}`, (t.action === 'blocked' || t.action === 'hardened') ? 'Content-Type: application/json' : '']
+    : [];
+  const respHdrRaw = (t.response_headers || '').trim() || respHdrFallback.filter(Boolean).join('\n');
+  let respBody = prettyBody(t.response_sample || '');
+  if (!respBody && (t.action === 'blocked' || t.action === 'hardened')) {
+    respBody = JSON.stringify({
+      blocked_by: 'Waffer Agentic WAF',
+      rule: t.rule_name,
+      category: t.category,
+    }, null, 2);
+  }
+
+  $('tmodal-title').textContent = 'HTTP Traffic Inspector';
+  $('tmodal-badges').innerHTML = `
+    <span class="pill pill-${esc(t.action)}">${esc(t.action)}</span>
+    ${t.status_code > 0 ? `<span class="pill ${t.status_code >= 500 ? 'pill-critical' : (t.status_code === 403 ? 'pill-blocked' : 'pill-info')}">HTTP ${t.status_code}</span>` : ''}
+    <span class="pill pill-${esc(t.severity)}">${esc(t.category)}</span>
+  `;
+
+  window.__tInspect = {
+    curl: buildCurlCommand(t),
+    reqHdrs: reqHdrRaw || 'None',
+    reqBody: t.body_sample || '',
+    respHdrs: respHdrRaw || 'None',
+    respBody: respBody || '',
+  };
+
+  $('tmodal-body').innerHTML = `
+    <div class="http-req-bar">
+      <div class="http-req-line">
+        <span class="http-method">${esc(t.method || 'GET')}</span>
+        <span class="http-url">${esc(fullPath)}</span>
+      </div>
+      <button class="btn btn-ghost small" data-tip="Copy equivalent curl command" onclick="copyText(window.__tInspect.curl)">${ICONS.copy}<span>Copy cURL</span></button>
+    </div>
+
+    <div class="http-meta-strip">
+      <span>Agent: <strong>${esc(t.agent_name || t.agent_id)}</strong></span>
+      <span>Source IP: <strong>${esc(t.source_ip || '-')}</strong></span>
+      <span>Time: <strong>${fmtTime(t.created_at)}</strong></span>
+      <span>Event ID: <code>${esc(t.id)}</code></span>
+    </div>
+
+    <div class="http-rule-banner">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span><strong>Rule:</strong> ${esc(t.rule_name || '-')} <span class="muted">v${t.rule_version || 1} (${esc(t.rule_id || '-')})</span></span>
+        ${t.matched_field ? `<span><strong>Matched Field:</strong> <code>${esc(t.matched_field)}</code></span>` : ''}
+      </div>
+      ${t.matched_sample ? `<div><strong>Matched Sample:</strong> <code>${esc(t.matched_sample)}</code></div>` : ''}
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div class="segmented" id="tmodal-tabs">
+        <button class="seg-btn ${state.tmodalTab === 'req' ? 'active' : ''}" data-ttab="req" data-tip="View captured full request headers and payload body" onclick="switchTrafficModalTab('req')">Full Request</button>
+        <button class="seg-btn ${state.tmodalTab === 'resp' ? 'active' : ''}" data-ttab="resp" data-tip="View HTTP response headers and body sample" onclick="switchTrafficModalTab('resp')">Response ${t.status_code > 0 ? `(HTTP ${t.status_code})` : ''}</button>
+      </div>
+      ${(t.action === 'monitored' || t.action === 'shadow')
+        ? `<button class="btn btn-primary small" data-tip="Generate a blocking rule from this request via AI" onclick="hardenTraffic('${esc(t.id)}', true)">${ICONS.shield}<span>AI Harden This Request</span></button>`
+        : ''}
+    </div>
+
+    <div id="tmodal-pane-req" class="form-stack ${state.tmodalTab === 'req' ? '' : 'hidden'}">
+      <div class="http-panel">
+        <div class="http-panel-head">
+          <span class="http-panel-title">Request Headers</span>
+          <button class="btn btn-ghost small" data-tip="Copy captured request headers" onclick="copyText(window.__tInspect.reqHdrs)">${ICONS.copy}<span>Copy</span></button>
+        </div>
+        <div class="http-kv-list">${formatHeadersKV(t.headers_sample, t.user_agent ? [`User-Agent: ${t.user_agent}`] : [])}</div>
+      </div>
+
+      <div class="http-panel">
+        <div class="http-panel-head">
+          <span class="http-panel-title">Request Body ${t.body_sample ? `(${t.body_sample.length} chars)` : ''}</span>
+          ${t.body_sample ? `<button class="btn btn-ghost small" data-tip="Copy request body" onclick="copyText(window.__tInspect.reqBody)">${ICONS.copy}<span>Copy</span></button>` : ''}
+        </div>
+        ${t.body_sample
+          ? `<pre class="http-pre">${esc(prettyBody(t.body_sample))}</pre>`
+          : '<div class="muted small" style="padding:12px 13px">Empty request body.</div>'}
+      </div>
+    </div>
+
+    <div id="tmodal-pane-resp" class="form-stack ${state.tmodalTab === 'resp' ? '' : 'hidden'}">
+      <div class="http-panel">
+        <div class="http-panel-head">
+          <span class="http-panel-title">Response Headers</span>
+          ${respHdrRaw ? `<button class="btn btn-ghost small" data-tip="Copy response headers" onclick="copyText(window.__tInspect.respHdrs)">${ICONS.copy}<span>Copy</span></button>` : ''}
+        </div>
+        <div class="http-kv-list">${formatHeadersKV(respHdrRaw)}</div>
+      </div>
+
+      <div class="http-panel">
+        <div class="http-panel-head">
+          <span class="http-panel-title">Response Body ${respBody ? `(${respBody.length} chars)` : ''}</span>
+          ${respBody ? `<button class="btn btn-ghost small" data-tip="Copy response body" onclick="copyText(window.__tInspect.respBody)">${ICONS.copy}<span>Copy</span></button>` : ''}
+        </div>
+        ${respBody
+          ? `<pre class="http-pre">${esc(respBody)}</pre>`
+          : '<div class="muted small" style="padding:12px 13px">No response body captured (request was logged pre-response in shadow/monitor mode or from access log).</div>'}
+      </div>
+    </div>
+  `;
+
+  $('modal-traffic').classList.remove('hidden');
+};
+
+window.hardenTraffic = async (id, fromModal = false) => {
   try {
     const res = await api(`/api/traffic/${id}/harden`, { method: 'POST' });
     toast('Rule Deployed', res.summary || 'New virtual-patch rule armed.', 'info');
+    if (fromModal) $('modal-traffic').classList.add('hidden');
+    loadTraffic();
   } catch (e) {
     toast('Error', e.message, 'high');
   }

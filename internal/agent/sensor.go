@@ -30,6 +30,7 @@ type sensorMessage struct {
 	Body        string `json:"body"`
 	Files       string `json:"files"`
 	Status      int    `json:"status"`
+	RespHeaders string `json:"resp_headers"`
 	ContentType string `json:"content_type"`
 	RespSample  string `json:"resp_sample"`
 }
@@ -231,17 +232,18 @@ func (s *SensorServer) handleConn(conn net.Conn) {
 		if !ok {
 			path, rawQ := splitURI(msg.URI)
 			rr = RecentRequest{
-				ReqID:      msg.ReqID,
-				Timestamp:  time.Now().UTC(),
-				SourceIP:   msg.IP,
-				Method:     msg.Method,
-				Path:       path,
-				Query:      rawQ,
-				UserAgent:  msg.UA,
-				BodySample: trunc(msg.Body, 1000),
+				ReqID:         msg.ReqID,
+				Timestamp:     time.Now().UTC(),
+				SourceIP:      msg.IP,
+				Method:        msg.Method,
+				Path:          path,
+				Query:         rawQ,
+				UserAgent:     trunc(msg.UA, 300),
+				HeadersSample: trunc(msg.Headers, 4096),
+				BodySample:    trunc(msg.Body, 4096),
 			}
 		}
-		s.inspector.EvaluatePostResponse(rr, msg.Status, msg.ContentType, msg.RespSample)
+		s.inspector.EvaluatePostResponseDetailed(rr, msg.Status, msg.RespHeaders, msg.ContentType, msg.RespSample)
 		b, _ := json.Marshal(sensorReply{OK: true})
 		_, _ = conn.Write(append(b, '\n'))
 		return
@@ -262,10 +264,10 @@ func (s *SensorServer) handleConn(conn net.Conn) {
 		SourceIP:      msg.IP,
 		Method:        msg.Method,
 		Path:          path,
-		Query:         trunc(rawQ, 500),
-		UserAgent:     trunc(msg.UA, 200),
-		HeadersSample: trunc(msg.Headers, 500),
-		BodySample:    trunc(combinedBody, 1000),
+		Query:         trunc(rawQ, 1024),
+		UserAgent:     trunc(msg.UA, 300),
+		HeadersSample: trunc(msg.Headers, 4096),
+		BodySample:    trunc(combinedBody, 4096),
 	}
 
 	blocked, rule := s.inspector.InspectPre(rr, false)
@@ -491,9 +493,16 @@ define('WAFFER_SENSOR_ACTIVE', true);
 
     $hdrs = '';
     foreach ($_SERVER as $k => $v) {
-        if (strpos($k, 'HTTP_') === 0 && $k !== 'HTTP_COOKIE' && $k !== 'HTTP_AUTHORIZATION') {
-            $hdrs .= substr($k, 5) . ': ' . (is_string($v) ? $v : '') . "\n";
-            if (strlen($hdrs) > 600) break;
+        $name = '';
+        if (strpos($k, 'HTTP_') === 0) {
+            $name = ucwords(strtolower(str_replace('_', '-', substr($k, 5))), '-');
+        } elseif ($k === 'CONTENT_TYPE' || $k === 'CONTENT_LENGTH') {
+            $name = ucwords(strtolower(str_replace('_', '-', $k)), '-');
+        }
+        if ($name !== '') {
+            $val = ($name === 'Cookie' || $name === 'Authorization') ? '[REDACTED]' : (is_string($v) ? $v : '');
+            $hdrs .= $name . ': ' . $val . "\n";
+            if (strlen($hdrs) > 4096) break;
         }
     }
 
@@ -567,11 +576,19 @@ define('WAFFER_SENSOR_ACTIVE', true);
             $status = http_response_code();
             if (!is_int($status) || $status === 0) $status = 200;
             $ct = '';
+            $respHdrs = '';
             foreach (headers_list() as $h) {
+                $parts = explode(':', $h, 2);
+                $hName = trim($parts[0] ?? '');
+                if (strcasecmp($hName, 'set-cookie') === 0) {
+                    $respHdrs .= $hName . ": [REDACTED]\n";
+                } else {
+                    $respHdrs .= $h . "\n";
+                }
                 if (stripos($h, 'content-type:') === 0) {
                     $ct = trim(substr($h, 13));
-                    break;
                 }
+                if (strlen($respHdrs) > 4096) break;
             }
             if ($status >= 500 || stripos($ct, 'text/html') !== false || $captured !== '') {
                 $post = json_encode([
@@ -581,8 +598,9 @@ define('WAFFER_SENSOR_ACTIVE', true);
                     'method'       => $method,
                     'uri'          => $uri,
                     'ua'           => $ua,
-                    'body'         => substr($body, 0, 1000),
+                    'body'         => substr($body, 0, 4096),
                     'status'       => $status,
+                    'resp_headers' => rtrim($respHdrs),
                     'content_type' => $ct,
                     'resp_sample'  => substr($captured, 0, 16384),
                 ]);

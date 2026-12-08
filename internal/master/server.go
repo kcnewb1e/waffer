@@ -1062,16 +1062,18 @@ func (s *Server) handleManualHardenTraffic(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	inc := shared.BypassIncident{
-		ID:          "inc_" + RandomHex(8),
-		AgentID:     ev.AgentID,
-		TriggerType: "manual",
-		SourceIP:    ev.SourceIP,
-		Method:      ev.Method,
-		Path:        ev.Path,
-		Query:       ev.Query,
+		ID:             "inc_" + RandomHex(8),
+		AgentID:        ev.AgentID,
+		TriggerType:    "manual",
+		SourceIP:       ev.SourceIP,
+		Method:         ev.Method,
+		Path:           ev.Path,
+		Query:          ev.Query,
 		UserAgent:      ev.UserAgent,
+		HeadersSample:  ev.HeadersSample,
 		BodySample:     ev.BodySample,
 		ResponseStatus: ev.StatusCode,
+		ResponseSample: ev.ResponseSample,
 		DetectedAt:     time.Now().UTC(),
 	}
 	aiCfg, _ := s.store.GetAISettings()

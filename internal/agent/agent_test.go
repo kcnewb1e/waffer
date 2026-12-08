@@ -458,3 +458,58 @@ func TestAllowlistGateShadowModeAndCircuitBreaker(t *testing.T) {
 		t.Fatal("expected demoted rule to act as shadow after circuit breaker tripped")
 	}
 }
+
+func TestTrafficCaptureFullHeadersAndResponse(t *testing.T) {
+	hdrs := make(http.Header)
+	hdrs.Set("Host", "example.com")
+	hdrs.Set("Authorization", "Bearer secret-token-123")
+	hdrs.Set("Cookie", "session=topsecret")
+	hdrs.Set("X-Long-Header", strings.Repeat("A", 800))
+
+	flat := flattenHeaders(hdrs)
+	if !strings.Contains(flat, "Authorization: [REDACTED]") || !strings.Contains(flat, "Cookie: [REDACTED]") {
+		t.Fatalf("expected sensitive headers redacted cleanly, got: %s", flat)
+	}
+	if !strings.Contains(flat, strings.Repeat("A", 750)) {
+		t.Fatalf("expected full header length > 600 chars preserved, got len=%d", len(flat))
+	}
+
+	engine := NewRuleEngine()
+	engine.UpdateRules("h1", []shared.WAFRule{
+		{
+			ID: "r_blk", Name: "Block SQLi", Category: "sqli", Severity: "high",
+			TargetField: "query", Pattern: "UNION SELECT", IsRegex: false, Action: "block", Enabled: true,
+		},
+	})
+
+	var captured []shared.TrafficEvent
+	ins := NewInspector("agt_hdr", "auto", engine, func(ev shared.TrafficEvent) {
+		captured = append(captured, ev)
+	}, func(shared.BypassIncident) {}, nil)
+
+	blocked, _ := ins.InspectPre(RecentRequest{
+		SourceIP:      "203.0.113.5",
+		Method:        "GET",
+		Path:          "/items",
+		Query:         "id=1 UNION SELECT 2",
+		HeadersSample: flat,
+	}, false)
+	if !blocked || len(captured) != 1 {
+		t.Fatalf("expected blocked traffic event captured, blocked=%v count=%d", blocked, len(captured))
+	}
+	if !strings.Contains(captured[0].ResponseHeaders, "403 Forbidden") || !strings.Contains(captured[0].ResponseSample, "Waffer Agentic WAF") {
+		t.Fatalf("expected block response headers & body captured, got hdrs=%q body=%q", captured[0].ResponseHeaders, captured[0].ResponseSample)
+	}
+
+	ins.EvaluatePostResponseDetailed(RecentRequest{
+		SourceIP:      "203.0.113.6",
+		Method:        "POST",
+		Path:          "/calc",
+		BodySample:    "expr={{constructor.constructor('alert(1)')()}}",
+		HeadersSample: flat,
+	}, 200, "Content-Type: text/html\nX-App: test", "text/html", "<html>49</html>")
+
+	if len(captured) != 2 || !strings.Contains(captured[1].ResponseHeaders, "X-App: test") || captured[1].ResponseSample != "<html>49</html>" {
+		t.Fatalf("expected post-response headers and body captured on evasion traffic event, got %+v", captured)
+	}
+}

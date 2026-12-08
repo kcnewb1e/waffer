@@ -148,10 +148,12 @@ type TrafficEvent struct {
 	RuleID        string    `json:"rule_id"`
 	RuleName      string    `json:"rule_name"`
 	RuleVersion   int       `json:"rule_version"`
-	MatchedField  string    `json:"matched_field,omitempty"`
-	MatchedSample string    `json:"matched_sample,omitempty"`
-	StatusCode    int       `json:"status_code"`
-	CreatedAt     time.Time `json:"created_at"`
+	MatchedField    string    `json:"matched_field,omitempty"`
+	MatchedSample   string    `json:"matched_sample,omitempty"`
+	StatusCode      int       `json:"status_code"`
+	ResponseHeaders string    `json:"response_headers,omitempty"`
+	ResponseSample  string    `json:"response_sample,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // BypassIncident is sent when an attack appeared to slip through (response anomaly or post-request file drop).

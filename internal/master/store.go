@@ -206,6 +206,8 @@ CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(created_at DESC);
 		`ALTER TABLE traffic_events ADD COLUMN matched_field TEXT DEFAULT ''`,
 		`ALTER TABLE traffic_events ADD COLUMN matched_sample TEXT DEFAULT ''`,
 		`ALTER TABLE traffic_events ADD COLUMN rule_version INTEGER DEFAULT 1`,
+		`ALTER TABLE traffic_events ADD COLUMN response_headers TEXT DEFAULT ''`,
+		`ALTER TABLE traffic_events ADD COLUMN response_sample TEXT DEFAULT ''`,
 	}
 	for _, q := range alters {
 		_, _ = s.db.Exec(q)
@@ -800,9 +802,9 @@ func (s *Store) SaveTrafficEvent(ev shared.TrafficEvent) error {
 		ev.RuleVersion = 1
 	}
 	_, err := s.db.Exec(`
-		INSERT INTO traffic_events(id, agent_id, source_ip, method, path, query, user_agent, headers_sample, body_sample, category, severity, action, rule_id, rule_name, rule_version, matched_field, matched_sample, status_code, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ev.ID, ev.AgentID, ev.SourceIP, ev.Method, ev.Path, ev.Query, ev.UserAgent, ev.HeadersSample, ev.BodySample, ev.Category, ev.Severity, ev.Action, ev.RuleID, ev.RuleName, ev.RuleVersion, ev.MatchedField, ev.MatchedSample, ev.StatusCode, ev.CreatedAt,
+		INSERT INTO traffic_events(id, agent_id, source_ip, method, path, query, user_agent, headers_sample, body_sample, category, severity, action, rule_id, rule_name, rule_version, matched_field, matched_sample, status_code, response_headers, response_sample, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ev.ID, ev.AgentID, ev.SourceIP, ev.Method, ev.Path, ev.Query, ev.UserAgent, ev.HeadersSample, ev.BodySample, ev.Category, ev.Severity, ev.Action, ev.RuleID, ev.RuleName, ev.RuleVersion, ev.MatchedField, ev.MatchedSample, ev.StatusCode, ev.ResponseHeaders, ev.ResponseSample, ev.CreatedAt,
 	)
 	if err == nil && ev.RuleID != "" {
 		_, _ = s.db.Exec(`UPDATE waf_rules SET hit_count = hit_count + 1 WHERE id = ?`, ev.RuleID)
@@ -814,7 +816,7 @@ func (s *Store) ListTrafficEvents(agentID, category, action string, limit int) (
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	q := `SELECT t.id, t.agent_id, COALESCE(a.name, t.agent_id), t.source_ip, t.method, t.path, t.query, t.user_agent, t.headers_sample, t.body_sample, t.category, t.severity, t.action, t.rule_id, t.rule_name, t.rule_version, t.matched_field, t.matched_sample, t.status_code, t.created_at
+	q := `SELECT t.id, t.agent_id, COALESCE(a.name, t.agent_id), t.source_ip, t.method, t.path, t.query, t.user_agent, t.headers_sample, t.body_sample, t.category, t.severity, t.action, t.rule_id, t.rule_name, t.rule_version, t.matched_field, t.matched_sample, t.status_code, COALESCE(t.response_headers,''), COALESCE(t.response_sample,''), t.created_at
 	      FROM traffic_events t LEFT JOIN agents a ON a.id = t.agent_id WHERE 1=1`
 	var args []any
 	if agentID != "" {
@@ -840,7 +842,7 @@ func (s *Store) ListTrafficEvents(agentID, category, action string, limit int) (
 	var res []shared.TrafficEvent
 	for rows.Next() {
 		var t shared.TrafficEvent
-		if err := rows.Scan(&t.ID, &t.AgentID, &t.AgentName, &t.SourceIP, &t.Method, &t.Path, &t.Query, &t.UserAgent, &t.HeadersSample, &t.BodySample, &t.Category, &t.Severity, &t.Action, &t.RuleID, &t.RuleName, &t.RuleVersion, &t.MatchedField, &t.MatchedSample, &t.StatusCode, &t.CreatedAt); err == nil {
+		if err := rows.Scan(&t.ID, &t.AgentID, &t.AgentName, &t.SourceIP, &t.Method, &t.Path, &t.Query, &t.UserAgent, &t.HeadersSample, &t.BodySample, &t.Category, &t.Severity, &t.Action, &t.RuleID, &t.RuleName, &t.RuleVersion, &t.MatchedField, &t.MatchedSample, &t.StatusCode, &t.ResponseHeaders, &t.ResponseSample, &t.CreatedAt); err == nil {
 			res = append(res, t)
 		}
 	}

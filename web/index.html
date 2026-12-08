@@ -278,6 +278,10 @@
           <!-- VIEW: TRAFFIC -->
           <section id="view-traffic" class="view hidden">
             <div class="toolbar">
+              <div class="search-wrap">
+                <svg class="ico search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input id="traffic-search" class="input-search" placeholder="Search IP, path, rule, or header..." />
+              </div>
               <div class="toolbar-filters">
                 <select id="traffic-filter-agent" class="select-sm"><option value="">All Agents</option></select>
                 <select id="traffic-filter-action" class="select-sm">
@@ -299,12 +303,13 @@
                       <th>Request Target</th>
                       <th>Vector &amp; Rule</th>
                       <th>Action</th>
-                      <th class="num">Defense</th>
+                      <th class="num">Actions</th>
                     </tr>
                   </thead>
                   <tbody id="traffic-table"></tbody>
                 </table>
               </div>
+              <div id="traffic-pager" class="pager"></div>
             </div>
           </section>
 
@@ -632,6 +637,20 @@
         <button class="btn-close" id="btn-close-incident">&times;</button>
       </div>
       <div id="imodal-body" class="form-stack"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: TRAFFIC HTTP INSPECTOR -->
+  <div id="modal-traffic" class="modal hidden">
+    <div class="modal-card modal-xl">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <h3 id="tmodal-title">HTTP Traffic Inspector</h3>
+          <span id="tmodal-badges" style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap"></span>
+        </div>
+        <button class="btn-close" id="btn-close-traffic" data-tip="Close inspector">&times;</button>
+      </div>
+      <div id="tmodal-body" class="form-stack"></div>
     </div>
   </div>
 
