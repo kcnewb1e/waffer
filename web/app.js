@@ -350,6 +350,35 @@ window.openAgentDetail = async (id) => {
 
   $('detail-body').innerHTML = `
     <div class="installer-box">
+      <div class="installer-title">Pengaturan Mode &amp; Path Agent</div>
+      <div class="grid-2-tight">
+        <div>
+          <label class="small muted">Mode Proteksi</label>
+          <select id="edit-ag-mode">
+            <option value="proxy" ${a.mode === 'proxy' ? 'selected' : ''}>Inline Reverse Proxy WAF (Blokir Aktif)</option>
+            <option value="monitor" ${a.mode === 'monitor' ? 'selected' : ''}>Monitor Only (Deteksi Tanpa Blokir)</option>
+          </select>
+        </div>
+        <div>
+          <label class="small muted">Folder Webroot / API</label>
+          <input id="edit-ag-paths" value="${esc((a.watch_paths || []).join(', '))}" />
+        </div>
+      </div>
+      <div class="grid-2-tight">
+        <div>
+          <label class="small muted">Listen Port WAF (butuh restart agent)</label>
+          <input id="edit-ag-listen" value="${esc(a.listen_addr || ':8080')}" />
+        </div>
+        <div>
+          <label class="small muted">Upstream Web Server (butuh restart agent)</label>
+          <input id="edit-ag-upstream" value="${esc(a.upstream_url || 'http://127.0.0.1:80')}" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary small" onclick="saveAgentConfig('${esc(a.id)}')">Simpan Perubahan Mode</button>
+      </div>
+    </div>
+    <div class="installer-box">
       <div class="installer-title">Linux 1-Command Installer</div>
       <code>${esc(inst.linux_cmd)}</code>
       <button class="btn btn-ghost small" onclick="copyText('${esc(inst.linux_cmd)}')">Salin Linux Command</button>
@@ -368,6 +397,25 @@ window.openAgentDetail = async (id) => {
     </div>
   `;
   $('modal-detail').classList.remove('hidden');
+};
+
+window.saveAgentConfig = async (id) => {
+  try {
+    const paths = $('edit-ag-paths').value.split(',').map((s) => s.trim()).filter(Boolean);
+    await api(`/api/agents/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        mode: $('edit-ag-mode').value,
+        listen_addr: $('edit-ag-listen').value.trim(),
+        upstream_url: $('edit-ag-upstream').value.trim(),
+        watch_paths: paths,
+      }),
+    });
+    toast('Konfigurasi Agent Disimpan', 'Mode proteksi dan watch path otomatis tersinkron ke agent dalam beberapa detik.', 'info');
+    loadAgentsView();
+  } catch (e) {
+    toast('Gagal Simpan', e.message, 'high');
+  }
 };
 
 $('btn-close-detail').onclick = () => $('modal-detail').classList.add('hidden');
