@@ -5,12 +5,14 @@ const state = {
   agents: [],
   findings: [],
   selectedFindings: new Set(),
+  findingsPage: 1,
   unreadNotifs: 0,
   sse: null,
   hardeningTab: 'rules',
   rules: [],
   incidents: [],
   auditLogs: [],
+  auditValid: true,
   incPage: 1,
   audPage: 1,
   trafficEvents: [],
@@ -106,6 +108,25 @@ function fmtTime(iso) {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return '-';
   return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function fmtTimeCell(iso) {
+  if (!iso) return '<div class="time-cell"><span>-</span><strong>-</strong></div>';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '<div class="time-cell"><span>-</span><strong>-</strong></div>';
+  const datePart = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const timePart = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return `<div class="time-cell"><span>${esc(datePart)}</span><strong>${esc(timePart)}</strong></div>`;
+}
+
+function actorChip(name) {
+  const s = (name || '?').trim();
+  const initial = (s[0] || '?').toUpperCase();
+  return `<div class="actor-chip"><span class="actor-avatar">${esc(initial)}</span><span>${esc(s)}</span></div>`;
+}
+
+function statusDot(cls, label) {
+  return `<span class="status-dot ${cls}">${esc(label)}</span>`;
 }
 
 function toast(title, msg, severity = 'info') {
@@ -658,7 +679,11 @@ window.copyText = async (txt) => {
     loadFindings();
   };
 });
-$('findings-search').oninput = () => renderFindingsList();
+$('findings-search').oninput = () => {
+  state.findingsPage = 1;
+  renderFindingsList();
+};
+$('btn-refresh-findings').onclick = () => loadFindings();
 
 async function loadFindings() {
   const q = new URLSearchParams({
@@ -668,6 +693,7 @@ async function loadFindings() {
   });
   const data = await api('/api/findings?' + q.toString());
   state.findings = data.findings || [];
+  state.findingsPage = 1;
   const validIds = new Set(state.findings.map((f) => f.id));
   for (const id of Array.from(state.selectedFindings)) {
     if (!validIds.has(id)) state.selectedFindings.delete(id);
@@ -686,52 +712,66 @@ function getFilteredFindings() {
   );
 }
 
+function findingStatusDot(st) {
+  switch (st) {
+    case 'open': return statusDot('status-danger', 'Open');
+    case 'ai_safe': return statusDot('status-ok', 'AI Safe');
+    case 'resolved': return statusDot('status-info', 'Resolved');
+    case 'false_positive': return statusDot('status-muted', 'False Positive');
+    default: return statusDot('status-muted', st || '-');
+  }
+}
+
 function renderFindingsList() {
   const rows = getFilteredFindings();
-  const box = $('findings-list');
-  $('findings-count-label').textContent = `(${rows.length} items)`;
+  $('findings-count-num').textContent = rows.length;
+  $('findings-count-label').textContent = `(${rows.length} total)`;
 
-  if (!rows.length) {
-    box.innerHTML = '<div class="card muted">No findings match the current filter.</div>';
+  const perPage = 15;
+  const totalPages = Math.max(1, Math.ceil(rows.length / perPage));
+  state.findingsPage = Math.min(Math.max(1, state.findingsPage), totalPages);
+  const start = (state.findingsPage - 1) * perPage;
+  const slice = rows.slice(start, start + perPage);
+
+  const tb = $('findings-table');
+  if (!slice.length) {
+    tb.innerHTML = '<tr><td colspan="7" class="muted">No findings match the current filter.</td></tr>';
+    $('findings-pager').innerHTML = '';
     updateBulkUI(rows);
     return;
   }
 
-  box.innerHTML = rows.map((f) => {
+  tb.innerHTML = slice.map((f) => {
     const checked = state.selectedFindings.has(f.id);
+    const shortPath = `${f.file_path}:${f.line_number}`;
     return `
-      <div class="finding-item ${checked ? 'selected' : ''}" data-fid="${esc(f.id)}">
-        <div class="finding-check">
+      <tr class="clickable" data-fid="${esc(f.id)}">
+        <td onclick="event.stopPropagation()">
           <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleFindingSelect('${esc(f.id)}', this.checked)" />
-        </div>
-        <div class="finding-main">
-          <div class="finding-top">
-            <div class="finding-title-group">
-              <span class="pill pill-${esc(f.severity)}">${esc(f.category)}</span>
-              <span class="finding-rule">${esc(f.rule_matched)}</span>
-              <span class="pill pill-${esc(f.status)}">${esc(f.status.replace('_', ' '))}</span>
-            </div>
-            <div class="finding-meta">
-              <span>${esc(f.agent_name)}</span>
-              <span>&bull;</span>
-              <span>${fmtTime(f.detected_at)}</span>
-            </div>
-          </div>
-          <div class="finding-path">${esc(f.file_path)}:${f.line_number}</div>
-          <div class="finding-snippet" title="${esc(f.snippet)}">${esc(f.snippet)}</div>
-          ${f.ai_analysis ? `<div class="finding-ai"><strong>AI:</strong> ${esc(f.ai_analysis)}</div>` : ''}
-        </div>
-        <div class="finding-actions">
-          <button class="btn btn-ghost small" data-tip="View full file path, hash, and code context" onclick="inspectFinding('${esc(f.id)}')">${ICONS.eye}</button>
-          <button class="btn btn-ghost small" data-tip="Verify snippet with external AI" onclick="analyzeFinding('${esc(f.id)}')">${ICONS.spark}<span>AI</span></button>
-          <button class="btn btn-primary small" data-tip="Mark finding as resolved" onclick="setFindingStatus('${esc(f.id)}','resolved')">${ICONS.check}</button>
-        </div>
-      </div>
+        </td>
+        <td>${fmtTimeCell(f.detected_at)}</td>
+        <td>${actorChip(f.agent_name)}</td>
+        <td><code class="code-inline" title="${esc(shortPath)}">${esc(shortPath)}</code></td>
+        <td><span class="tag-chip">${esc(f.category)}</span> <span class="small muted">${esc(f.rule_matched)}</span></td>
+        <td>${findingStatusDot(f.status)}</td>
+        <td class="num">
+          <button type="button" class="btn-icon-ghost btn-ico-box" data-fact="inspect" data-fid="${esc(f.id)}" data-tip="Inspect file context &amp; actions">${ICONS.eye}</button>
+        </td>
+      </tr>
     `;
   }).join('');
 
+  $('findings-pager').innerHTML = renderPagerHtml(rows.length, state.findingsPage, totalPages, 'setFindingsPage');
   updateBulkUI(rows);
 }
+
+window.setFindingsPage = (p) => { state.findingsPage = p; renderFindingsList(); };
+
+$('findings-table').onclick = (e) => {
+  if (e.target.closest('input[type="checkbox"]')) return;
+  const row = e.target.closest('[data-fid]');
+  if (row) inspectFinding(row.dataset.fid);
+};
 
 function updateBulkUI(visibleRows) {
   const count = state.selectedFindings.size;
@@ -744,8 +784,6 @@ function updateBulkUI(visibleRows) {
 window.toggleFindingSelect = (id, isChecked) => {
   if (isChecked) state.selectedFindings.add(id);
   else state.selectedFindings.delete(id);
-  const item = document.querySelector(`.finding-item[data-fid="${CSS.escape(id)}"]`);
-  if (item) item.classList.toggle('selected', isChecked);
   updateBulkUI(getFilteredFindings());
 };
 
@@ -859,6 +897,7 @@ $('traffic-search').oninput = () => {
   state.trafficPage = 1;
   renderTrafficTable();
 };
+$('btn-refresh-traffic').onclick = () => loadTraffic();
 $('btn-close-traffic').onclick = () => $('modal-traffic').classList.add('hidden');
 
 async function loadTraffic() {
@@ -870,6 +909,15 @@ async function loadTraffic() {
   state.trafficEvents = data.events || [];
   state.trafficPage = 1;
   renderTrafficTable();
+}
+
+function trafficStatusDot(t) {
+  switch (t.action) {
+    case 'blocked': return statusDot('status-danger', t.status_code > 0 ? `Blocked (${t.status_code})` : 'Blocked');
+    case 'hardened': return statusDot('status-info', 'Hardened');
+    case 'shadow': return statusDot('status-warn', 'Shadow');
+    default: return statusDot('status-warn', t.status_code > 0 ? `Monitored (${t.status_code})` : 'Monitored');
+  }
 }
 
 function renderTrafficTable() {
@@ -884,6 +932,7 @@ function renderTrafficTable() {
       (t.body_sample || '').toLowerCase().includes(term);
   });
 
+  $('traffic-count-num').textContent = filtered.length;
   const perPage = 15;
   const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
   state.trafficPage = Math.min(Math.max(1, state.trafficPage), totalPages);
@@ -892,7 +941,7 @@ function renderTrafficTable() {
 
   const tb = $('traffic-table');
   if (!slice.length) {
-    tb.innerHTML = '<tr><td colspan="6" class="muted">No malicious traffic events match the current filter.</td></tr>';
+    tb.innerHTML = '<tr><td colspan="6" class="muted">No traffic events match the current filter.</td></tr>';
     $('traffic-pager').innerHTML = '';
     return;
   }
@@ -900,24 +949,13 @@ function renderTrafficTable() {
     const fullReq = `${t.method} ${t.path}${t.query ? '?' + t.query : ''}`;
     return `
       <tr class="clickable" data-tid="${esc(t.id)}">
-        <td><strong>${esc(t.agent_name)}</strong><div class="small muted">${fmtTime(t.created_at)}</div></td>
-        <td><code>${esc(t.source_ip)}</code></td>
-        <td>
-          <code class="code-inline" title="${esc(fullReq)}">${esc(fullReq)}</code>
-          ${t.status_code > 0 ? `<div style="margin-top:4px"><span class="pill ${t.status_code >= 500 ? 'pill-critical' : (t.status_code === 403 ? 'pill-blocked' : 'pill-info')}">HTTP ${t.status_code}</span></div>` : ''}
-        </td>
-        <td>
-          <span class="pill pill-${esc(t.severity)}">${esc(t.category)}</span>
-          <div class="small muted" style="margin-top:4px">${esc(t.rule_name)} ${t.rule_version ? 'v' + t.rule_version : ''} ${t.matched_field ? '&bull; ' + esc(t.matched_field) : ''}</div>
-        </td>
-        <td><span class="pill pill-${esc(t.action)}">${esc(t.action)}</span></td>
+        <td>${fmtTimeCell(t.created_at)}</td>
+        <td>${actorChip(t.source_ip || '-')}</td>
+        <td><code class="code-inline" title="${esc(fullReq)}">${esc(fullReq)}</code></td>
+        <td><span class="tag-chip">${esc(t.category)}</span></td>
+        <td>${trafficStatusDot(t)}</td>
         <td class="num">
-          <div class="btn-row" style="justify-content:flex-end">
-            <button type="button" class="btn-icon-ghost btn-ico-box" data-tact="inspect" data-tid="${esc(t.id)}" data-tip="Inspect request headers &amp; response">${ICONS.eye}</button>
-            ${(t.action === 'monitored' || t.action === 'shadow')
-              ? `<button type="button" class="btn btn-primary small" data-tact="harden" data-tid="${esc(t.id)}" data-tip="Generate a blocking rule from this request via AI">${ICONS.shield}<span>AI Harden</span></button>`
-              : ''}
-          </div>
+          <button type="button" class="btn-icon-ghost btn-ico-box" data-tact="inspect" data-tid="${esc(t.id)}" data-tip="Inspect request headers &amp; response">${ICONS.eye}</button>
         </td>
       </tr>
     `;
@@ -927,15 +965,7 @@ function renderTrafficTable() {
 }
 
 $('traffic-table').onclick = (e) => {
-  const actBtn = e.target.closest('[data-tact]');
-  if (actBtn) {
-    e.stopPropagation();
-    const id = actBtn.dataset.tid;
-    if (actBtn.dataset.tact === 'harden') hardenTraffic(id);
-    else if (actBtn.dataset.tact === 'inspect') inspectTraffic(id);
-    return;
-  }
-  const row = e.target.closest('tr[data-tid]');
+  const row = e.target.closest('[data-tid]');
   if (row) inspectTraffic(row.dataset.tid);
 };
 
@@ -1083,7 +1113,24 @@ window.hardenTraffic = async (id, fromModal = false) => {
 // Self-Hardening & Rules
 $('btn-open-rule-modal').onclick = () => $('modal-rule').classList.remove('hidden');
 $('btn-close-rule-modal').onclick = () => $('modal-rule').classList.add('hidden');
+$('btn-close-rule-detail').onclick = () => $('modal-rule-detail').classList.add('hidden');
 $('btn-close-incident').onclick = () => $('modal-incident').classList.add('hidden');
+
+function updateHardeningCounter() {
+  const numEl = $('hardening-count-num');
+  const lblEl = $('hardening-count-lbl');
+  if (!numEl || !lblEl) return;
+  if (state.hardeningTab === 'rules') {
+    numEl.textContent = state.rules.length;
+    lblEl.textContent = 'RULES';
+  } else if (state.hardeningTab === 'history') {
+    numEl.textContent = state.incidents.length;
+    lblEl.textContent = 'PATCHES';
+  } else {
+    numEl.textContent = state.auditLogs.length;
+    lblEl.textContent = 'LOGS';
+  }
+}
 
 function switchHardeningTab(tab) {
   state.hardeningTab = tab;
@@ -1093,6 +1140,7 @@ function switchHardeningTab(tab) {
   $('subview-rules').classList.toggle('hidden', tab !== 'rules');
   $('subview-history').classList.toggle('hidden', tab !== 'history');
   $('subview-audit').classList.toggle('hidden', tab !== 'audit');
+  updateHardeningCounter();
 }
 
 document.querySelectorAll('#hardening-tabs .seg-btn').forEach((b) => {
@@ -1120,14 +1168,15 @@ async function loadHardening() {
   state.rules = rulesData.rules || [];
   state.incidents = incData.incidents || [];
   state.auditLogs = auditData.logs || [];
+  state.auditValid = !!auditData.chain_valid;
 
   $('tab-cnt-rules').textContent = state.rules.length;
   $('tab-cnt-history').textContent = state.incidents.length;
   $('tab-cnt-audit').textContent = state.auditLogs.length;
 
   const audBadge = $('audit-chain-badge');
-  audBadge.textContent = auditData.chain_valid ? 'CHAIN VERIFIED' : 'CHAIN TAMPERED';
-  audBadge.className = auditData.chain_valid ? 'pill pill-active' : 'pill pill-critical';
+  audBadge.textContent = state.auditValid ? 'CHAIN VERIFIED' : 'CHAIN TAMPERED';
+  audBadge.className = state.auditValid ? 'pill pill-active' : 'pill pill-critical';
 
   renderRulesTable();
   renderIncidentsTable();
@@ -1147,39 +1196,72 @@ function renderRulesTable() {
       (r.reason || '').toLowerCase().includes(term);
   });
   const tb = $('rules-table');
-  tb.innerHTML = rules.length ? rules.map((r) => `
-    <tr>
-      <td><strong>${esc(r.name)}</strong> <span class="small muted">v${r.version || 1}</span><div class="small muted">${esc(r.reason)}${r.expires_at ? ' &bull; TTL ' + fmtTime(r.expires_at) : ''}</div></td>
-      <td class="small">${esc(r.agent_id)} ${r.path_prefix ? '(' + esc(r.path_prefix) + ')' : ''}</td>
-      <td><span class="pill ${r.source === 'ai_self_hardening' ? 'pill-active' : 'pill-info'}">${esc(r.source)}</span></td>
-      <td class="small"><code class="code-inline" title="${esc(r.pattern)}">${esc(r.target_field)}: ${esc(r.pattern)}</code></td>
-      <td class="num">${r.hit_count}</td>
-      <td>
-        <div class="btn-row">
-          ${r.enabled
-            ? '<span class="pill pill-active">ACTIVE</span>'
-            : '<span class="pill pill-disabled">DISABLED</span>'}
-          ${r.action === 'shadow'
-            ? '<span class="pill pill-shadow">SHADOW</span>'
-            : '<span class="pill pill-info">BLOCK</span>'}
-        </div>
-      </td>
-      <td class="num">
-        <div class="btn-row" style="justify-content:flex-end">
-          ${r.action === 'shadow'
-            ? `<button class="btn btn-primary small" data-tip="Promote shadow rule to active 403 blocking" onclick="promoteRule('${esc(r.id)}')">${ICONS.shield}<span>Promote</span></button>`
-            : (r.source === 'ai_self_hardening' ? `<button class="btn btn-ghost small" data-tip="Downgrade rule to non-blocking shadow mode" onclick="demoteRule('${esc(r.id)}')">Shadow</button>` : '')}
-          ${r.enabled
-            ? `<button class="btn btn-warn small" data-tip="Temporarily disable this rule" onclick="toggleRule('${esc(r.id)}', false)">${ICONS.power}<span>Disable</span></button>`
-            : `<button class="btn btn-ok small" data-tip="Re-enable this disabled rule" onclick="toggleRule('${esc(r.id)}', true)">${ICONS.play}<span>Enable</span></button>`}
-          ${r.source !== 'builtin'
-            ? `<button class="btn btn-danger small" data-tip="Permanently delete this rule" onclick="deleteRule('${esc(r.id)}')">${ICONS.trash}</button>`
-            : ''}
-        </div>
-      </td>
-    </tr>
-  `).join('') : '<tr><td colspan="7" class="muted">No rules match the current filter.</td></tr>';
+  tb.innerHTML = rules.length ? rules.map((r) => {
+    const scope = r.agent_id + (r.path_prefix ? ` (${r.path_prefix})` : '');
+    const stDot = !r.enabled
+      ? statusDot('status-muted', 'Disabled')
+      : (r.action === 'shadow' ? statusDot('status-warn', 'Shadow') : statusDot('status-ok', 'Active'));
+    return `
+      <tr class="clickable" data-rid="${esc(r.id)}">
+        <td><strong>${esc(r.name)}</strong> <span class="small muted">v${r.version || 1}</span></td>
+        <td><span class="tag-chip">${esc(r.source)}</span></td>
+        <td><span class="tag-cyan">${esc(scope)}</span></td>
+        <td class="num">${r.hit_count}</td>
+        <td>${stDot}</td>
+        <td class="num">
+          <button type="button" class="btn-icon-ghost btn-ico-box" data-tip="Inspect pattern, TTL &amp; manage rule">${ICONS.eye}</button>
+        </td>
+      </tr>
+    `;
+  }).join('') : '<tr><td colspan="6" class="muted">No rules match the current filter.</td></tr>';
 }
+
+$('rules-table').onclick = (e) => {
+  const row = e.target.closest('[data-rid]');
+  if (row) inspectRule(row.dataset.rid);
+};
+
+window.inspectRule = (id) => {
+  const r = state.rules.find((x) => x.id === id);
+  if (!r) return;
+  $('rmodal-title').textContent = `${r.name} (v${r.version || 1})`;
+  $('rmodal-badges').innerHTML = `
+    <span class="pill ${r.enabled ? 'pill-active' : 'pill-disabled'}">${r.enabled ? 'ACTIVE' : 'DISABLED'}</span>
+    <span class="pill ${r.action === 'shadow' ? 'pill-shadow' : 'pill-info'}">${esc(r.action)}</span>
+    <span class="tag-chip">${esc(r.source)}</span>
+  `;
+  $('rmodal-body').innerHTML = `
+    <div class="http-meta-strip">
+      <div class="http-meta-items">
+        <span>Rule ID: <code>${esc(r.id)}</code></span>
+        <span>Category: <strong>${esc(r.category)}</strong></span>
+        <span>Scope: <strong>${esc(r.agent_id)}${r.path_prefix ? ' (' + esc(r.path_prefix) + ')' : ''}</strong></span>
+        <span>Hits: <strong>${r.hit_count}</strong></span>
+        ${r.expires_at ? `<span>TTL: <strong>${fmtTime(r.expires_at)}</strong></span>` : ''}
+      </div>
+    </div>
+    ${r.reason ? `<div class="field-group"><label>Rule Description</label><div class="finding-path">${esc(r.reason)}</div></div>` : ''}
+    <div class="http-panel">
+      <div class="http-panel-head">
+        <span class="http-panel-title">Match Pattern (${esc(r.target_field || 'any')}${r.is_regex ? ' / regex' : ' / substr'})</span>
+        <button class="btn btn-ghost small" data-tip="Copy pattern" onclick="copyText(${JSON.stringify(r.pattern)})">${ICONS.copy}<span>Copy</span></button>
+      </div>
+      <div class="http-raw-box"><code>${esc(r.pattern)}</code></div>
+    </div>
+    <div class="btn-row" style="justify-content:flex-end;margin-top:4px">
+      ${r.action === 'shadow'
+        ? `<button class="btn btn-primary small" data-tip="Promote shadow rule to active 403 blocking" onclick="promoteRule('${esc(r.id)}', true)">${ICONS.shield}<span>Promote to Block</span></button>`
+        : (r.source === 'ai_self_hardening' ? `<button class="btn btn-ghost small" data-tip="Downgrade rule to non-blocking shadow mode" onclick="demoteRule('${esc(r.id)}', true)">Move to Shadow</button>` : '')}
+      ${r.enabled
+        ? `<button class="btn btn-warn small" data-tip="Temporarily disable this rule" onclick="toggleRule('${esc(r.id)}', false, true)">${ICONS.power}<span>Disable Rule</span></button>`
+        : `<button class="btn btn-ok small" data-tip="Re-enable this disabled rule" onclick="toggleRule('${esc(r.id)}', true, true)">${ICONS.play}<span>Enable Rule</span></button>`}
+      ${r.source !== 'builtin'
+        ? `<button class="btn btn-danger small" data-tip="Permanently delete this rule" onclick="deleteRule('${esc(r.id)}', true)">${ICONS.trash}<span>Delete</span></button>`
+        : ''}
+    </div>
+  `;
+  $('modal-rule-detail').classList.remove('hidden');
+};
 
 function renderIncidentsTable() {
   const term = ($('inc-search').value || '').trim().toLowerCase();
@@ -1199,26 +1281,24 @@ function renderIncidentsTable() {
   const slice = filtered.slice(start, start + perPage);
 
   const tb = $('incidents-table');
-  tb.innerHTML = slice.length ? slice.map((i) => `
-    <tr class="clickable" data-iid="${esc(i.id)}">
-      <td class="small muted">${fmtTime(i.detected_at)}</td>
-      <td>
-        <div><strong>${esc(i.agent_name || i.agent_id)}</strong></div>
-        <span class="pill ${i.trigger_type === 'manual' ? 'pill-info' : 'pill-medium'}">${esc(i.trigger_type)}</span>
-      </td>
-      <td>
-        <code>${esc(i.method)} ${esc(i.path)}${i.query ? '?' + esc(i.query) : ''}</code>
-        ${i.response_status > 0 ? `<div style="margin-top:4px"><span class="pill ${i.response_status >= 500 ? 'pill-critical' : 'pill-info'}">HTTP ${i.response_status}</span></div>` : ''}
-      </td>
-      <td>
-        <div class="small muted line-clamp-2">${esc(i.ai_summary)}</div>
-        <div class="small" style="color:#34d399;margin-top:4px">${esc(i.engine_used)} &bull; <code>${esc(i.generated_rule_id)}</code></div>
-      </td>
-      <td class="num">
-        <button type="button" class="btn-icon-ghost btn-ico-box" data-iact="inspect" data-iid="${esc(i.id)}" data-tip="Inspect full payload &amp; AI patch rationale">${ICONS.eye}</button>
-      </td>
-    </tr>
-  `).join('') : '<tr><td colspan="5" class="muted">No AI patch history entries match the current filter.</td></tr>';
+  tb.innerHTML = slice.length ? slice.map((i) => {
+    const reqTarget = `${i.method} ${i.path}${i.query ? '?' + i.query : ''}`;
+    const stDot = i.response_status >= 500
+      ? statusDot('status-danger', `Patched (${i.response_status})`)
+      : statusDot('status-ok', `Patched (${i.trigger_type})`);
+    return `
+      <tr class="clickable" data-iid="${esc(i.id)}">
+        <td>${fmtTimeCell(i.detected_at)}</td>
+        <td>${actorChip(i.agent_name || i.agent_id)}</td>
+        <td><code class="code-inline" title="${esc(reqTarget)}">${esc(reqTarget)}</code></td>
+        <td><span class="tag-cyan">${esc(i.generated_rule_id || '-')}</span></td>
+        <td>${stDot}</td>
+        <td class="num">
+          <button type="button" class="btn-icon-ghost btn-ico-box" data-iact="inspect" data-iid="${esc(i.id)}" data-tip="Inspect AI rationale &amp; payload">${ICONS.eye}</button>
+        </td>
+      </tr>
+    `;
+  }).join('') : '<tr><td colspan="6" class="muted">No AI patch history entries match the current filter.</td></tr>';
 
   $('inc-pager').innerHTML = renderPagerHtml(filtered.length, state.incPage, totalPages, 'setIncPage');
 }
@@ -1236,16 +1316,21 @@ function renderAuditTable() {
   const start = (state.audPage - 1) * perPage;
   const slice = logs.slice(start, start + perPage);
 
+  const stDot = state.auditValid
+    ? statusDot('status-ok', 'Verified')
+    : statusDot('status-danger', 'Tampered');
+
   const audTb = $('audit-table');
   audTb.innerHTML = slice.length ? slice.map((l) => `
     <tr>
-      <td class="small muted">${fmtTime(l.created_at)}</td>
-      <td class="small">${esc(l.actor)}</td>
-      <td><span class="pill pill-info">${esc(l.action)}</span></td>
-      <td><code>${esc(l.target)}</code></td>
-      <td class="small muted">${esc(l.detail || '-')}</td>
+      <td>${fmtTimeCell(l.created_at)}</td>
+      <td>${actorChip(l.actor)}</td>
+      <td><span class="tag-chip">${esc(l.action)}</span></td>
+      <td><span class="tag-cyan">${esc(l.target)}</span></td>
+      <td>${stDot}</td>
+      <td class="small muted"><span class="code-inline" style="background:transparent;padding:0;color:var(--muted)" title="${esc(l.detail || '-')}">${esc(l.detail || '-')}</span></td>
     </tr>
-  `).join('') : '<tr><td colspan="5" class="muted">No audit entries yet.</td></tr>';
+  `).join('') : '<tr><td colspan="6" class="muted">No audit entries yet.</td></tr>';
 
   $('aud-pager').innerHTML = renderPagerHtml(logs.length, state.audPage, totalPages, 'setAudPage');
 }
@@ -1301,15 +1386,17 @@ $('btn-kill-switch').onclick = async () => {
   loadHardening();
 };
 
-window.promoteRule = async (id) => {
+window.promoteRule = async (id, fromModal = false) => {
   await api(`/api/rules/${id}/promote`, { method: 'POST' });
   toast('Rule Promoted', 'Rule is now enforcing 403 block.', 'info');
+  if (fromModal) $('modal-rule-detail').classList.add('hidden');
   loadHardening();
 };
 
-window.demoteRule = async (id) => {
+window.demoteRule = async (id, fromModal = false) => {
   await api(`/api/rules/${id}/demote`, { method: 'POST' });
   toast('Moved to Shadow', 'Rule now logs would-block events without blocking.', 'info');
+  if (fromModal) $('modal-rule-detail').classList.add('hidden');
   loadHardening();
 };
 
@@ -1335,13 +1422,15 @@ $('btn-add-rule').onclick = async () => {
   loadHardening();
 };
 
-window.toggleRule = async (id, enabled) => {
+window.toggleRule = async (id, enabled, fromModal = false) => {
   await api(`/api/rules/${id}/toggle`, { method: 'POST', body: JSON.stringify({ enabled }) });
+  if (fromModal) $('modal-rule-detail').classList.add('hidden');
   loadHardening();
 };
 
-window.deleteRule = async (id) => {
+window.deleteRule = async (id, fromModal = false) => {
   await api(`/api/rules/${id}`, { method: 'DELETE' });
+  if (fromModal) $('modal-rule-detail').classList.add('hidden');
   loadHardening();
 };
 

@@ -78,16 +78,17 @@ body {
 .nav-list { margin-top: 26px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
 .nav-item {
   display: flex; align-items: center; gap: 10px;
-  background: transparent; border: none; color: var(--muted);
-  text-align: left; padding: 10px 12px; border-radius: 8px;
+  background: transparent; border: 1px solid transparent; color: var(--muted);
+  text-align: left; padding: 10px 12px; border-radius: 9px;
   cursor: pointer; font-size: 13px; font-weight: 500;
-  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .nav-item:hover { background: var(--surface-2); color: var(--text); }
 .nav-item.active {
-  background: rgba(43, 110, 242, 0.13);
-  color: #7dd3fc; font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--cyan);
+  background: rgba(14, 165, 233, 0.09);
+  color: #e2f1ff; font-weight: 600;
+  border-color: rgba(56, 189, 248, 0.42);
+  box-shadow: inset 0 0 14px rgba(34, 211, 238, 0.08);
 }
 
 .sidebar-footer {
@@ -203,12 +204,36 @@ input[type="checkbox"] {
 .btn svg, .btn-icon-ghost svg { pointer-events: none; }
 .btn-link { background: none; border: none; color: #60a5fa; cursor: pointer; font-size: 12px; padding: 4px 6px; }
 
-/* Toolbars */
+/* Toolbars & DockLog Section Banners */
+.view-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 18px 22px; margin-bottom: 14px; flex-wrap: wrap;
+}
+.view-eyebrow {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: #38bdf8; margin-bottom: 4px;
+}
+.view-title { margin: 0 0 3px; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+.count-box {
+  min-width: 78px; text-align: center;
+  background: var(--bg); border: 1px solid var(--border-strong);
+  border-radius: 10px; padding: 9px 14px;
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+}
+.count-box strong { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.count-box span { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; color: var(--muted); }
+
 .toolbar {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; margin-bottom: 18px; flex-wrap: wrap;
+  gap: 12px; margin-bottom: 16px; flex-wrap: wrap;
 }
-.toolbar-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.toolbar-dock {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 11px 14px; margin-bottom: 14px;
+}
+.toolbar-filters { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 
 .segmented {
   display: inline-flex; background: var(--surface); border: 1px solid var(--border);
@@ -395,18 +420,58 @@ input[type="checkbox"] {
 .cat-track { height: 7px; background: var(--bg); border-radius: 99px; overflow: hidden; }
 .cat-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--primary), #38bdf8); }
 
-/* Tables */
+/* Tables (airy DockLog style) */
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th {
-  text-align: left; color: var(--muted); font-weight: 600; font-size: 11.5px;
-  text-transform: uppercase; letter-spacing: 0.04em;
-  padding: 10px 12px; border-bottom: 1px solid var(--border);
+  text-align: left; color: var(--muted); font-weight: 600; font-size: 11px;
+  text-transform: uppercase; letter-spacing: 0.05em;
+  padding: 11px 14px; border-bottom: 1px solid var(--border);
 }
 td {
-  padding: 13px 12px; border-bottom: 1px solid rgba(148,163,184,0.08); vertical-align: middle;
+  padding: 13px 14px; border-bottom: 1px solid rgba(148,175,224,0.07); vertical-align: middle;
 }
-tr.clickable:hover { background: var(--surface-2); cursor: pointer; }
+tr.clickable:hover { background: rgba(20, 29, 49, 0.72); cursor: pointer; }
+
+.time-cell { display: flex; flex-direction: column; line-height: 1.25; white-space: nowrap; }
+.time-cell span { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.time-cell strong { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.actor-chip { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.actor-avatar {
+  width: 24px; height: 24px; border-radius: 6px; flex-shrink: 0;
+  background: rgba(56, 189, 248, 0.14); color: #7dd3fc;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; text-transform: uppercase;
+}
+.tag-chip {
+  display: inline-block; padding: 3px 9px; border-radius: 6px;
+  background: rgba(148, 175, 224, 0.09); border: 1px solid var(--border);
+  font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap;
+}
+.tag-cyan {
+  display: inline-block; padding: 3px 9px; border-radius: 6px;
+  background: rgba(14, 165, 233, 0.11); border: 1px solid rgba(56, 189, 248, 0.24);
+  font-size: 11.5px; font-weight: 600; color: #7dd3fc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap;
+}
+.status-dot {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-size: 12.5px; font-weight: 500; white-space: nowrap;
+}
+.status-dot::before {
+  content: ''; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+  background: var(--muted);
+}
+.status-ok { color: #34d399; }
+.status-ok::before { background: #10b981; box-shadow: 0 0 6px rgba(16, 185, 129, 0.45); }
+.status-danger { color: #f87171; }
+.status-danger::before { background: #ef4444; box-shadow: 0 0 6px rgba(239, 68, 68, 0.45); }
+.status-warn { color: #fbbf24; }
+.status-warn::before { background: #f59e0b; }
+.status-info { color: #7dd3fc; }
+.status-info::before { background: #38bdf8; }
+.status-muted { color: var(--muted); }
 
 .pill {
   display: inline-flex; align-items: center; gap: 5px;

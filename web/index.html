@@ -242,10 +242,22 @@
 
           <!-- VIEW: FINDINGS -->
           <section id="view-findings" class="view hidden">
-            <div class="toolbar">
-              <div class="search-wrap">
+            <div class="view-banner">
+              <div>
+                <div class="view-eyebrow">DETECTION</div>
+                <h2 class="view-title">Security Findings</h2>
+                <p class="muted small">Inspect webshells, malware, and injected backdoors. Click any row or eye icon for details.</p>
+              </div>
+              <div class="count-box">
+                <strong id="findings-count-num">0</strong>
+                <span>FINDINGS</span>
+              </div>
+            </div>
+
+            <div class="toolbar-dock">
+              <div class="search-wrap" style="max-width:none;flex:1">
                 <svg class="ico search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input id="findings-search" class="input-search" placeholder="Filter by path, filename, or rule..." />
+                <input id="findings-search" class="input-search" placeholder="Search by file path, rule, or agent..." />
               </div>
               <div class="toolbar-filters">
                 <select id="findings-filter-agent" class="select-sm"><option value="">All Agents</option></select>
@@ -264,17 +276,19 @@
                   <option value="resolved">Status: Resolved</option>
                   <option value="false_positive">Status: False Positive</option>
                 </select>
+                <button class="btn btn-primary small" id="btn-refresh-findings" data-tip="Reload findings list">
+                  <svg class="ico" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  <span>Refresh</span>
+                </button>
               </div>
             </div>
 
-            <div class="bulk-bar">
-              <label class="select-all-wrap">
-                <input type="checkbox" id="findings-select-all" />
-                <span>Select all visible</span>
-                <span id="findings-count-label" class="muted small"></span>
-              </label>
-              <div id="findings-bulk-actions" class="bulk-actions hidden">
+            <div id="findings-bulk-actions" class="bulk-bar hidden">
+              <div class="bulk-actions">
                 <span id="findings-selected-count" class="bulk-count">0 selected</span>
+                <span id="findings-count-label" class="muted small"></span>
+              </div>
+              <div class="bulk-actions">
                 <button class="btn btn-ghost small" id="btn-bulk-ai" data-tip="Verify selected findings via external AI (deduped)">
                   <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
                   <span>AI Verify</span>
@@ -291,15 +305,45 @@
               </div>
             </div>
 
-            <div id="findings-list" class="findings-list"></div>
+            <div class="card">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th style="width:36px"><input type="checkbox" id="findings-select-all" data-tip="Select all visible findings" /></th>
+                      <th>Time</th>
+                      <th>Agent</th>
+                      <th>File Path</th>
+                      <th>Rule</th>
+                      <th>Status</th>
+                      <th class="num"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="findings-table"></tbody>
+                </table>
+              </div>
+              <div id="findings-pager" class="pager"></div>
+            </div>
           </section>
 
           <!-- VIEW: TRAFFIC -->
           <section id="view-traffic" class="view hidden">
-            <div class="toolbar">
-              <div class="search-wrap">
+            <div class="view-banner">
+              <div>
+                <div class="view-eyebrow">TELEMETRY</div>
+                <h2 class="view-title">Traffic Events</h2>
+                <p class="muted small">Blocked, hardened, and monitored HTTP activity. Click the eye icon to inspect headers and response.</p>
+              </div>
+              <div class="count-box">
+                <strong id="traffic-count-num">0</strong>
+                <span>EVENTS</span>
+              </div>
+            </div>
+
+            <div class="toolbar-dock">
+              <div class="search-wrap" style="max-width:none;flex:1">
                 <svg class="ico search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input id="traffic-search" class="input-search" placeholder="Search IP, path, rule, or header..." />
+                <input id="traffic-search" class="input-search" placeholder="Search by IP, endpoint, rule, or header..." />
               </div>
               <div class="toolbar-filters">
                 <select id="traffic-filter-agent" class="select-sm"><option value="">All Agents</option></select>
@@ -310,19 +354,24 @@
                   <option value="shadow">Shadow (Would Block)</option>
                   <option value="monitored">Monitored</option>
                 </select>
+                <button class="btn btn-primary small" id="btn-refresh-traffic" data-tip="Reload traffic events">
+                  <svg class="ico" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  <span>Refresh</span>
+                </button>
               </div>
             </div>
+
             <div class="card">
               <div class="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>Agent &amp; Time</th>
-                      <th>Source IP</th>
-                      <th>Request Target</th>
-                      <th>Vector &amp; Rule</th>
-                      <th>Action</th>
-                      <th class="num">Actions</th>
+                      <th>Time</th>
+                      <th>Source</th>
+                      <th>Target</th>
+                      <th>Category</th>
+                      <th>Status</th>
+                      <th class="num"></th>
                     </tr>
                   </thead>
                   <tbody id="traffic-table"></tbody>
@@ -334,6 +383,18 @@
 
           <!-- VIEW: SELF-HARDENING & RULES -->
           <section id="view-hardening" class="view hidden">
+            <div class="view-banner">
+              <div>
+                <div class="view-eyebrow">SECURITY</div>
+                <h2 class="view-title">Hardening &amp; Rules</h2>
+                <p class="muted small">Manage active WAF rulesets, AI patch timeline, and tamper-evident audit logs.</p>
+              </div>
+              <div class="count-box">
+                <strong id="hardening-count-num">0</strong>
+                <span id="hardening-count-lbl">RULES</span>
+              </div>
+            </div>
+
             <div class="subtabs-bar">
               <div class="segmented" id="hardening-tabs">
                 <button class="seg-btn active" data-htab="rules" data-tip="Manage active blocking, shadow, and custom WAF rules">WAF Rulesets <span id="tab-cnt-rules" class="tab-count">0</span></button>
@@ -349,17 +410,13 @@
               </div>
             </div>
 
-            <div id="subview-rules" class="card">
-              <div class="card-head">
-                <div>
-                  <h3>WAF Rulesets</h3>
-                  <p class="muted small" style="margin:4px 0 0">Active blocking, shadow testing, and custom rules across the fleet.</p>
+            <div id="subview-rules">
+              <div class="toolbar-dock">
+                <div class="search-wrap" style="max-width:none;flex:1">
+                  <svg class="ico search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  <input id="rules-search" class="input-search" placeholder="Search rule name, scope, or pattern..." />
                 </div>
                 <div class="toolbar-filters">
-                  <div class="search-wrap" style="min-width:220px">
-                    <svg class="ico search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    <input id="rules-search" class="input-search" placeholder="Search rule, scope, pattern..." />
-                  </div>
                   <select id="rules-filter-origin" class="select-sm" data-tip="Filter rules by origin">
                     <option value="">All Origins</option>
                     <option value="ai_self_hardening">AI Self-Hardening</option>
@@ -368,35 +425,32 @@
                   </select>
                 </div>
               </div>
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Rule</th>
-                      <th>Scope</th>
-                      <th>Origin</th>
-                      <th>Match Pattern</th>
-                      <th class="num">Hits</th>
-                      <th>State</th>
-                      <th class="num">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="rules-table"></tbody>
-                </table>
+              <div class="card">
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Rule</th>
+                        <th>Origin</th>
+                        <th>Scope</th>
+                        <th class="num">Hits</th>
+                        <th>Status</th>
+                        <th class="num"></th>
+                      </tr>
+                    </thead>
+                    <tbody id="rules-table"></tbody>
+                  </table>
+                </div>
               </div>
             </div>
 
-            <div id="subview-history" class="card hidden">
-              <div class="card-head">
-                <div>
-                  <h3>Autonomous AI Patch History</h3>
-                  <p class="muted small" style="margin:4px 0 0">Compact log of bypass and manual harden incidents patched into WAF rules.</p>
+            <div id="subview-history" class="hidden">
+              <div class="toolbar-dock">
+                <div class="search-wrap" style="max-width:none;flex:1">
+                  <svg class="ico search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  <input id="inc-search" class="input-search" placeholder="Search path, AI rationale, or rule ID..." />
                 </div>
                 <div class="toolbar-filters">
-                  <div class="search-wrap" style="min-width:230px">
-                    <svg class="ico search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    <input id="inc-search" class="input-search" placeholder="Search path, AI rationale, rule ID..." />
-                  </div>
                   <select id="inc-filter-trigger" class="select-sm" data-tip="Filter patch history by trigger type">
                     <option value="">All Triggers</option>
                     <option value="manual">Manual Harden</option>
@@ -406,28 +460,31 @@
                   </select>
                 </div>
               </div>
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Time</th>
-                      <th>Agent / Trigger</th>
-                      <th>Request Target</th>
-                      <th>AI Rationale &amp; Rule</th>
-                      <th class="num">Inspect</th>
-                    </tr>
-                  </thead>
-                  <tbody id="incidents-table"></tbody>
-                </table>
+              <div class="card">
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Time</th>
+                        <th>Agent</th>
+                        <th>Target</th>
+                        <th>Rule ID</th>
+                        <th>Status</th>
+                        <th class="num"></th>
+                      </tr>
+                    </thead>
+                    <tbody id="incidents-table"></tbody>
+                  </table>
+                </div>
+                <div id="inc-pager" class="pager"></div>
               </div>
-              <div id="inc-pager" class="pager"></div>
             </div>
 
             <div id="subview-audit" class="card hidden">
               <div class="card-head">
                 <div>
                   <h3>Tamper-Evident Audit Log</h3>
-                  <p class="muted small" style="margin:4px 0 0">Hash-chained record of rule promotions, toggles, allowlist, and agent changes.</p>
+                  <p class="muted small" style="margin:4px 0 0">Hash-chained administrative action history.</p>
                 </div>
                 <span id="audit-chain-badge" class="pill pill-active">CHAIN VERIFIED</span>
               </div>
@@ -439,6 +496,7 @@
                       <th>Actor</th>
                       <th>Action</th>
                       <th>Target</th>
+                      <th>Status</th>
                       <th>Details</th>
                     </tr>
                   </thead>
@@ -656,6 +714,20 @@
         <button class="btn-close" id="btn-close-incident">&times;</button>
       </div>
       <div id="imodal-body" class="form-stack"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: RULE DETAIL INSPECTOR -->
+  <div id="modal-rule-detail" class="modal hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-head">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <h3 id="rmodal-title">Rule Details</h3>
+          <span id="rmodal-badges" style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap"></span>
+        </div>
+        <button class="btn-close" id="btn-close-rule-detail" data-tip="Close">&times;</button>
+      </div>
+      <div id="rmodal-body" class="form-stack"></div>
     </div>
   </div>
 
