@@ -77,6 +77,8 @@ func DiscoverHost(configuredRoots, configuredLogs []string) DiscoveryResult {
 			"/etc/nginx/sites-enabled/*",
 			"/etc/httpd/conf.d/*.conf",
 			"/etc/apache2/sites-enabled/*.conf",
+			"/opt/homebrew/etc/nginx/servers/*",
+			"/usr/local/etc/nginx/servers/*",
 			"/www/server/panel/vhost/nginx/*.conf",
 			"/www/server/panel/vhost/apache/*.conf",
 		}
@@ -106,6 +108,8 @@ func DiscoverHost(configuredRoots, configuredLogs []string) DiscoveryResult {
 			"/var/www/*/public",
 			"/var/www/*/public_html",
 			"/var/www/html",
+			"/opt/homebrew/var/www",
+			"/usr/local/var/www",
 			"/home/*/public_html",
 		} {
 			matches, _ := filepath.Glob(g)
@@ -115,6 +119,8 @@ func DiscoverHost(configuredRoots, configuredLogs []string) DiscoveryResult {
 		}
 		for _, g := range []string{
 			"/var/log/nginx/access.log",
+			"/opt/homebrew/var/log/nginx/access.log",
+			"/usr/local/var/log/nginx/access.log",
 			"/var/www/*/logs/nginx/access.log",
 			"/var/www/*/logs/access.log",
 			"/var/log/httpd/access_log",

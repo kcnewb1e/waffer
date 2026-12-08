@@ -729,9 +729,10 @@ func (s *Server) handleDownloadBinary(w http.ResponseWriter, r *http.Request) {
 	allowed := map[string]bool{
 		"waffer-agent-linux-amd64":       true,
 		"waffer-agent-linux-arm64":       true,
+		"waffer-agent-darwin-amd64":      true,
+		"waffer-agent-darwin-arm64":      true,
 		"waffer-agent-windows-amd64.exe": true,
 		"waffer-agent-windows-arm64.exe": true,
-		"waffer-agent-darwin-arm64":      true,
 	}
 	if !allowed[name] {
 		http.NotFound(w, r)

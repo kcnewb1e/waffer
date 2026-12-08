@@ -51,7 +51,7 @@ type SensorServer struct {
 var rxOpenBasedir = regexp.MustCompile(`(?im)^\s*(?:php_admin_value\[open_basedir\]|open_basedir)\s*=\s*([^\r\n;]+)`)
 
 func DefaultSensorEndpoint() string {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		return "127.0.0.1:19876"
 	}
 	if len(detectOpenBasedirLists()) > 0 {

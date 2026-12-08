@@ -565,9 +565,9 @@ window.openAgentDetail = async (id) => {
       </div>
     </div>
     <div class="installer-box">
-      <div class="installer-title">Linux Installer</div>
+      <div class="installer-title">Linux / macOS Installer</div>
       <code>${esc(inst.linux_cmd)}</code>
-      <button class="btn btn-ghost small" data-tip="Copy one-line Linux installer to clipboard" onclick="copyText('${esc(inst.linux_cmd)}')">${ICONS.copy}<span>Copy Linux Command</span></button>
+      <button class="btn btn-ghost small" data-tip="Copy one-line Linux or macOS installer to clipboard" onclick="copyText('${esc(inst.linux_cmd)}')">${ICONS.copy}<span>Copy Unix Command</span></button>
     </div>
     <div class="installer-box">
       <div class="installer-title">Windows Installer</div>

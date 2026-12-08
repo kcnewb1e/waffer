@@ -30,8 +30,9 @@ func BuildLinuxInstaller(masterURL string, agent *shared.AgentRecord, agentToken
 	return fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail
 
+OS=$(uname -s)
 echo "=========================================="
-echo " Waffer Agent Installer (Linux)"
+echo " Waffer Agent Installer ($OS)"
 echo " Agent : %s (%s)"
 echo "=========================================="
 
@@ -41,10 +42,12 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 ARCH=$(uname -m)
-case "$ARCH" in
-  x86_64|amd64) BIN_NAME="waffer-agent-linux-amd64" ;;
-  aarch64|arm64) BIN_NAME="waffer-agent-linux-arm64" ;;
-  *) echo "[!] Arsitektur tidak didukung: $ARCH"; exit 1 ;;
+case "$OS:$ARCH" in
+  Linux:x86_64|Linux:amd64)   BIN_NAME="waffer-agent-linux-amd64" ;;
+  Linux:aarch64|Linux:arm64)  BIN_NAME="waffer-agent-linux-arm64" ;;
+  Darwin:x86_64|Darwin:amd64) BIN_NAME="waffer-agent-darwin-amd64" ;;
+  Darwin:arm64|Darwin:aarch64) BIN_NAME="waffer-agent-darwin-arm64" ;;
+  *) echo "[!] OS/Arsitektur tidak didukung: $OS $ARCH"; exit 1 ;;
 esac
 
 MASTER_URL="%s"
@@ -52,7 +55,7 @@ INSTALL_DIR="/usr/local/bin"
 CONF_DIR="/etc/waffer"
 BIN_PATH="$INSTALL_DIR/waffer-agent"
 
-mkdir -p "$CONF_DIR"
+mkdir -p "$INSTALL_DIR" "$CONF_DIR" /var/log
 echo "[1/4] Downloading $BIN_NAME..."
 curl -fsSL "$MASTER_URL/downloads/$BIN_NAME" -o "$BIN_PATH.tmp"
 chmod +x "$BIN_PATH.tmp"
@@ -65,7 +68,32 @@ EOF_CFG
 chmod 600 "$CONF_DIR/agent.json"
 
 echo "[3/4] Configuring service..."
-if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+if [ "$OS" = "Darwin" ]; then
+  PLIST="/Library/LaunchDaemons/com.waffer.agent.plist"
+  cat > "$PLIST" <<'EOF_PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.waffer.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/waffer-agent</string>
+    <string>-config</string>
+    <string>/etc/waffer/agent.json</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/var/log/waffer-agent.log</string>
+  <key>StandardErrorPath</key><string>/var/log/waffer-agent.log</string>
+</dict>
+</plist>
+EOF_PLIST
+  chmod 644 "$PLIST"
+  launchctl bootout system/com.waffer.agent >/dev/null 2>&1 || launchctl unload "$PLIST" >/dev/null 2>&1 || true
+  launchctl bootstrap system "$PLIST" >/dev/null 2>&1 || launchctl load -w "$PLIST"
+  echo "[4/4] Service com.waffer.agent aktif via macOS launchd (log: /var/log/waffer-agent.log)."
+elif command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   cat > /etc/systemd/system/waffer-agent.service <<'EOF_SVC'
 [Unit]
 Description=Waffer Agentic WAF (%s)

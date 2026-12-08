@@ -76,6 +76,10 @@ func TestMasterAgentLifecycleInstallersAndSelfHardening(t *testing.T) {
 		}
 		_ = r.Body.Close()
 	}
+	shBody := BuildLinuxInstaller("https://waf.example.com", &created.Agent, "tok_test")
+	if !strings.Contains(shBody, "waffer-agent-darwin-arm64") || !strings.Contains(shBody, "com.waffer.agent") {
+		t.Fatalf("expected macOS darwin-arm64 & launchd support in .sh installer")
+	}
 
 	// 4. Trigger Self-Hardening Incident from Agent -> verify rule created & analytics populated
 	_, agentToken, err := store.GetAgentByInstallToken(tok)
