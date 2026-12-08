@@ -45,6 +45,10 @@ var scanSignatures = []sigRule{
 		Name: "ASP.NET / Node Command Shell", Category: "webshell", Severity: "critical",
 		Regex: regexp.MustCompile(`(?i)(Process\.Start\s*\([^)]*Request\[|child_process.*exec\s*\([^)]*req\.(query|body|params))`),
 	},
+	{
+		Name: "Agentic Attack Probe / Persistence Artifact", Category: "backdoor", Severity: "critical",
+		Regex: regexp.MustCompile(`(?i)(ARTEX_WRITE_PROBE|ARTX_PERSIST_OK|artex_control_marker|X-ARTX-KEY|zzartx0000)`),
+	},
 
 	// Judi Online (Judol) & SEO Spam / Cloaking
 	{

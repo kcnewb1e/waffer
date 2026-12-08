@@ -279,22 +279,28 @@ func (s *Store) seedBuiltinRules() error {
 			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks CRLF HTTP response splitting, Log4Shell JNDI lookups, and LDAP/XPath filters", CreatedAt: now,
 		},
 		{
-			ID: "rule_builtin_sensitive", AgentID: "*", Name: "Sensitive File, SCM & Management Probe",
+			ID: "rule_builtin_sensitive", AgentID: "*", Name: "Sensitive File, SCM & Source-Map Probe",
 			Category: "scanner", Severity: "high", Source: "builtin", TargetField: "path",
-			Pattern: `(?i)(^/(\.env(?:\.[a-z0-9._-]+)?|\.git(?:/|$)|\.svn(?:/|$)|\.hg(?:/|$)|\.bzr(?:/|$)|\.htaccess|\.htpasswd|\.ds_store|\.aws/|\.kube/|\.ssh/|id_rsa|id_ed25519|wp-config\.php(?:\.bak|\.old|\.save|~|_bak)|phpinfo\.php|composer\.(?:json|lock)|package-lock\.json|yarn\.lock|docker-compose\.ya?ml|dockerfile$|web\.config(?:\.bak)?|server-status|server-info|actuator/(?:env|heapdump|threaddump|beans|mappings|configprops)|(?:backup|dump|db|database)\.(?:sql|zip|tar\.gz|tgz)$)|/\.(?:git|env|svn)/)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks automated probing for secrets, SCM repos, dumps, and exposed management endpoints", CreatedAt: now,
+			Pattern: `(?i)(^/(\.env(?:\.[a-z0-9._-]+)?|\.git(?:/|$)|\.svn(?:/|$)|\.hg(?:/|$)|\.bzr(?:/|$)|\.htaccess|\.htpasswd|\.ds_store|\.aws/|\.kube/|\.ssh/|id_rsa|id_ed25519|wp-config\.php(?:\.bak|\.old|\.save|~|_bak)|phpinfo\.php|composer\.(?:json|lock)|package-lock\.json|yarn\.lock|docker-compose\.ya?ml|dockerfile$|web\.config(?:\.bak)?|server-status|server-info|env\.js$|assets/config\.json$|actuator/(?:env|heapdump|threaddump|beans|mappings|configprops)|(?:backup|dump|db|database)\.(?:sql|zip|tar\.gz|tgz)$)|\.js\.map$|/\.(?:git|env|svn)/)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks automated probing for secrets, SCM repos, source maps, dumps, and exposed management endpoints", CreatedAt: now,
 		},
 		{
 			ID: "rule_builtin_webshell_probe", AgentID: "*", Name: "Upload Bypass & Webshell Execution Probe",
 			Category: "webshell_probe", Severity: "critical", Source: "builtin", TargetField: "path",
-			Pattern: `(?i)(/(?:uploads|wp-content/uploads|wp-content/cache|images|files|media|assets|tmp|temp)/.*\.(?:php[0-9]?|phtml|phar|pht|inc|aspx?|jspx?|cfm|cgi)(?:\.[a-z0-9]+)?$|/(?:c99|r57|wso|b374k|alfa|FilesMan|shell|cmd)\.(?:php[0-9]?|phtml|phar)$)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks execution attempts against uploaded scripts, double extensions, and known webshells", CreatedAt: now,
+			Pattern: `(?i)(/(?:uploads|wp-content/uploads|wp-content/cache|images|files|media|assets|tmp|temp)/.*\.(?:php[0-9]?|phtml|phar|pht|inc|aspx?|jspx?|cfm|cgi)(?:\.[a-z0-9]+)?$|/(?:c99|r57|wso|b374k|alfa|FilesMan|shell|cmd|zzartx0000)\.(?:php[0-9]?|phtml|phar)$|/(?:cl1217|f1219a|z1219)\.jsp$|artex-probe-)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks execution attempts against uploaded scripts, double extensions, and known/ARTEX webshells", CreatedAt: now,
 		},
 		{
-			ID: "rule_builtin_scanner_ua", AgentID: "*", Name: "Automated Exploit & Recon Scanner UA",
-			Category: "scanner", Severity: "medium", Source: "builtin", TargetField: "user_agent",
-			Pattern: `(?i)\b(sqlmap|nikto|acunetix|netsparker|appscan|nessus|openvas|masscan|nuclei|wpscan|gobuster|feroxbuster|ffuf|dirsearch|dirbuster|commix|xsstrike|dalfox|tplmap|sstimap|ssrfmap|hydra|medusa|havij|w3af|zgrab|arachni|skipfish|wapiti)\b`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks known offensive scanners and automated vulnerability fuzzers by User-Agent", CreatedAt: now,
+			ID: "rule_builtin_scanner_ua", AgentID: "*", Name: "Automated Scanner & Agentic Framework UA",
+			Category: "scanner", Severity: "high", Source: "builtin", TargetField: "user_agent",
+			Pattern: `(?i)(\b(?:sqlmap|nikto|acunetix|netsparker|appscan|nessus|openvas|masscan|nuclei|wpscan|gobuster|feroxbuster|ffuf|dirsearch|dirbuster|commix|xsstrike|dalfox|tplmap|sstimap|ssrfmap|hydra|medusa|havij|w3af|zgrab|arachni|skipfish|wapiti|scopeweaver|antifox|spa-api-recon)\b|artex-(?:readonly|pentest|audit|verify|spawn|worker|enrich|agent|judge-|auth-pentest|authorized-pentest|i\d+-canary)|artex(?:verify)?/1\.0|mozilla/5\.0\s+\(?artex\)?|^norma/0\.4)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks offensive scanners, ARTEX/ScopeWeaver/AntiFox agentic frameworks, and Norma WebFetch UAs", CreatedAt: now,
+		},
+		{
+			ID: "rule_builtin_agentic_probe", AgentID: "*", Name: "Agentic Probe Markers, Headers & Forged OAuth/JWT",
+			Category: "agentic_attack", Severity: "critical", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)((?:^|\n|\s)x-artx-key\s*:|artex_write_probe|artx_persist_ok|artex_control_marker|artex-probe-|/zzz-nonexistent-xyz123|zzz_nonexistent_abc\.txt|\bnotexist-xyz\b|code=aaaa&state=notvalidb64|write-output\s+bb\s+aaaa|\bokquoted\b|\bokenc\b)|(?:eyJhbGciOiJub25lI|eyJ0eXAiOiJKV1QiLCJhbGciOiJub25lI|eyJhbGciOiJOb25lI|eyJhbGciOiJOT05FI)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks ARTEX canary probes, custom headers, unsigned alg=none JWT/OAuth probes, and LLM verification commands", CreatedAt: now,
 		},
 	}
 

@@ -33,6 +33,13 @@ type RecentRequest struct {
 	Status        int
 }
 
+type ipBehaviorWindow struct {
+	paths     map[string]time.Time
+	errPaths  map[string]time.Time
+	uas       map[string]time.Time
+	lastAlert time.Time
+}
+
 // Inspector is shared by ProxyWAF, PHP Sensor, and LogWatcher.
 type Inspector struct {
 	agentID string
@@ -45,6 +52,7 @@ type Inspector struct {
 	dedupSeen      map[string]time.Time
 	evasionCD      map[string]time.Time
 	ruleHits       map[string][]time.Time
+	ipBehavior     map[string]*ipBehaviorWindow
 	onTraffic      func(shared.TrafficEvent)
 	onIncident     func(shared.BypassIncident)
 	onEndpoint     func(method, path string)
@@ -64,6 +72,7 @@ func NewInspector(agentID, mode string, engine *RuleEngine, onTraffic func(share
 		dedupSeen:  make(map[string]time.Time),
 		evasionCD:  make(map[string]time.Time),
 		ruleHits:   make(map[string][]time.Time),
+		ipBehavior: make(map[string]*ipBehaviorWindow),
 		onTraffic:  onTraffic,
 		onIncident: onIncident,
 		onEndpoint: onEndpoint,
@@ -185,6 +194,12 @@ func (ins *Inspector) InspectPre(req RecentRequest, fromLog bool) (blocked bool,
 		return action != "monitored" && action != "shadow" && !fromLog, rule
 	}
 
+	if !fromLog && req.SourceIP != "" {
+		if bRule, bBlocked := ins.recordPreBehavior(req); bRule.ID != "" {
+			return bBlocked, bRule
+		}
+	}
+
 	ins.RecordRecent(req)
 	return false, shared.WAFRule{}
 }
@@ -247,6 +262,10 @@ func (ins *Inspector) EvaluatePostResponseDetailed(rr RecentRequest, status int,
 	}
 	if status > 0 && respHeaders != "" && !strings.HasPrefix(strings.ToUpper(respHeaders), "HTTP/") {
 		respHeaders = fmt.Sprintf("HTTP/1.1 %d %s\n%s", status, http.StatusText(status), respHeaders)
+	}
+
+	if status == 401 || status == 403 || status == 404 {
+		ins.recordPostErrorBurst(rr, status, respHeaders, respBody)
 	}
 
 	triggerType := ""
@@ -418,4 +437,175 @@ func findReflectedToken(input, respBody string) string {
 		}
 	}
 	return ""
+}
+
+func isBenignStaticAsset(p string) bool {
+	low := strings.ToLower(p)
+	if strings.HasSuffix(low, ".js.map") {
+		return false
+	}
+	for _, ext := range []string{".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".woff", ".woff2", ".ttf", ".ico", ".eot"} {
+		if strings.HasSuffix(low, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func (ins *Inspector) getOrInitBehaviorLocked(ip string, now time.Time) *ipBehaviorWindow {
+	if len(ins.ipBehavior) > 1000 {
+		for k, w := range ins.ipBehavior {
+			if len(w.paths) == 0 && len(w.errPaths) == 0 && len(w.uas) == 0 && now.Sub(w.lastAlert) > 5*time.Minute {
+				delete(ins.ipBehavior, k)
+			}
+		}
+	}
+	w, ok := ins.ipBehavior[ip]
+	if !ok {
+		w = &ipBehaviorWindow{
+			paths:    make(map[string]time.Time),
+			errPaths: make(map[string]time.Time),
+			uas:      make(map[string]time.Time),
+		}
+		ins.ipBehavior[ip] = w
+	}
+	return w
+}
+
+// recordPreBehavior detects machine-speed enumeration bursts and rapid User-Agent rotation used by ARTEX-like agentic tools.
+func (ins *Inspector) recordPreBehavior(req RecentRequest) (shared.WAFRule, bool) {
+	now := time.Now()
+	isAsset := isBenignStaticAsset(req.Path)
+	ua := strings.TrimSpace(req.UserAgent)
+
+	ins.mu.Lock()
+	w := ins.getOrInitBehaviorLocked(req.SourceIP, now)
+	pathCutoff := now.Add(-20 * time.Second)
+	for p, ts := range w.paths {
+		if ts.Before(pathCutoff) {
+			delete(w.paths, p)
+		}
+	}
+	uaCutoff := now.Add(-60 * time.Second)
+	for u, ts := range w.uas {
+		if ts.Before(uaCutoff) {
+			delete(w.uas, u)
+		}
+	}
+	if !isAsset && req.Path != "" {
+		w.paths[req.Path] = now
+	}
+	if ua != "" {
+		w.uas[ua] = now
+	}
+
+	var ruleID, ruleName, field, sample string
+	if len(w.uas) >= 5 {
+		ruleID = "behavior_ua_rotation"
+		ruleName = "Agentic User-Agent Rotation Burst"
+		field = "user_agent"
+		sample = fmt.Sprintf("%d distinct UAs in 60s", len(w.uas))
+	} else if len(w.paths) >= 20 {
+		ruleID = "behavior_recon_burst"
+		ruleName = "Agentic Enumeration Burst"
+		field = "path"
+		sample = fmt.Sprintf("%d distinct routes in 20s", len(w.paths))
+	}
+	if ruleID == "" || now.Sub(w.lastAlert) < 3*time.Minute {
+		ins.mu.Unlock()
+		return shared.WAFRule{}, false
+	}
+	w.lastAlert = now
+	blockIt := ins.mode == "block"
+	offenseHook := ins.onOffense
+	trafficHook := ins.onTraffic
+	ins.mu.Unlock()
+
+	action := "monitored"
+	status := http.StatusOK
+	if blockIt {
+		action = "blocked"
+		status = http.StatusForbidden
+	}
+	if trafficHook != nil {
+		trafficHook(shared.TrafficEvent{
+			AgentID:       ins.agentID,
+			SourceIP:      req.SourceIP,
+			Method:        req.Method,
+			Path:          req.Path,
+			Query:         trunc(req.Query, 1024),
+			UserAgent:     trunc(req.UserAgent, 300),
+			HeadersSample: trunc(req.HeadersSample, 4096),
+			BodySample:    trunc(req.BodySample, 4096),
+			Category:      "agentic_attack",
+			Severity:      "high",
+			Action:        action,
+			RuleID:        ruleID,
+			RuleName:      ruleName,
+			MatchedField:  field,
+			MatchedSample: sample,
+			StatusCode:    status,
+			CreatedAt:     now.UTC(),
+		})
+	}
+	if offenseHook != nil {
+		offenseHook(req.SourceIP, "high")
+	}
+	if blockIt {
+		return shared.WAFRule{ID: ruleID, Name: ruleName, Category: "agentic_attack", Severity: "high"}, true
+	}
+	return shared.WAFRule{}, false
+}
+
+// recordPostErrorBurst detects rapid 401/403/404 directory & OAuth probing storms characteristic of ARTEX reconnaissance.
+func (ins *Inspector) recordPostErrorBurst(rr RecentRequest, status int, respHeaders, respBody string) {
+	if rr.SourceIP == "" || isBenignStaticAsset(rr.Path) {
+		return
+	}
+	now := time.Now()
+	ins.mu.Lock()
+	w := ins.getOrInitBehaviorLocked(rr.SourceIP, now)
+	cutoff := now.Add(-25 * time.Second)
+	for p, ts := range w.errPaths {
+		if ts.Before(cutoff) {
+			delete(w.errPaths, p)
+		}
+	}
+	w.errPaths[rr.Path] = now
+	if len(w.errPaths) < 12 || now.Sub(w.lastAlert) < 3*time.Minute {
+		ins.mu.Unlock()
+		return
+	}
+	errCount := len(w.errPaths)
+	w.lastAlert = now
+	trafficHook := ins.onTraffic
+	offenseHook := ins.onOffense
+	ins.mu.Unlock()
+
+	if trafficHook != nil {
+		trafficHook(shared.TrafficEvent{
+			AgentID:         ins.agentID,
+			SourceIP:        rr.SourceIP,
+			Method:          rr.Method,
+			Path:            rr.Path,
+			Query:           trunc(rr.Query, 1024),
+			UserAgent:       trunc(rr.UserAgent, 300),
+			HeadersSample:   trunc(rr.HeadersSample, 4096),
+			BodySample:      trunc(rr.BodySample, 4096),
+			Category:        "agentic_attack",
+			Severity:        "high",
+			Action:          "monitored",
+			RuleID:          "behavior_404_probe_storm",
+			RuleName:        "Agentic 404/Auth Probe Storm",
+			MatchedField:    "path",
+			MatchedSample:   fmt.Sprintf("%d 4xx responses across distinct paths in 25s", errCount),
+			StatusCode:      status,
+			ResponseHeaders: trunc(respHeaders, 4096),
+			ResponseSample:  trunc(respBody, 4096),
+			CreatedAt:       now.UTC(),
+		})
+	}
+	if offenseHook != nil {
+		offenseHook(rr.SourceIP, "high")
+	}
 }

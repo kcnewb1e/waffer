@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -511,5 +512,74 @@ func TestTrafficCaptureFullHeadersAndResponse(t *testing.T) {
 
 	if len(captured) != 2 || !strings.Contains(captured[1].ResponseHeaders, "X-App: test") || captured[1].ResponseSample != "<html>49</html>" {
 		t.Fatalf("expected post-response headers and body captured on evasion traffic event, got %+v", captured)
+	}
+}
+
+func TestBehavioralAgenticReconAndUARotation(t *testing.T) {
+	eng := NewRuleEngine()
+	var events []shared.TrafficEvent
+	var offenses int32
+
+	ins := NewInspector("agt_beh", "auto", eng,
+		func(ev shared.TrafficEvent) { events = append(events, ev) },
+		func(shared.BypassIncident) {},
+		nil,
+	)
+	ins.SetOffenseHook(func(ip, sev string) {
+		atomic.AddInt32(&offenses, 1)
+	})
+
+	// 1. 25 static assets should NEVER trigger behavioral recon alerts
+	for i := 0; i < 25; i++ {
+		if blocked, _ := ins.InspectPre(RecentRequest{
+			SourceIP:  "198.51.100.1",
+			Method:    "GET",
+			Path:      fmt.Sprintf("/assets/app-%d.js", i),
+			UserAgent: "Mozilla/5.0",
+		}, false); blocked {
+			t.Fatal("static assets must not trigger recon burst")
+		}
+	}
+	if len(events) != 0 {
+		t.Fatalf("expected 0 events for static asset loads, got %+v", events)
+	}
+
+	// 2. Rapid UA rotation (5 distinct UAs from one IP) -> behavior_ua_rotation
+	for i := 0; i < 5; i++ {
+		ins.InspectPre(RecentRequest{
+			SourceIP:  "198.51.100.2",
+			Method:    "GET",
+			Path:      "/",
+			UserAgent: fmt.Sprintf("CustomAgent/%d.0", i),
+		}, false)
+	}
+	if len(events) != 1 || events[0].RuleID != "behavior_ua_rotation" || atomic.LoadInt32(&offenses) < 1 {
+		t.Fatalf("expected behavior_ua_rotation + offense hook, got events=%+v offenses=%d", events, offenses)
+	}
+
+	// 3. Machine-speed dynamic path enumeration burst (20 distinct paths in <20s) -> behavior_recon_burst
+	for i := 0; i < 20; i++ {
+		ins.InspectPre(RecentRequest{
+			SourceIP:  "198.51.100.3",
+			Method:    "GET",
+			Path:      fmt.Sprintf("/api/v1/probe-%d", i),
+			UserAgent: "Mozilla/5.0",
+		}, false)
+	}
+	if len(events) != 2 || events[1].RuleID != "behavior_recon_burst" {
+		t.Fatalf("expected behavior_recon_burst, got events=%+v", events)
+	}
+
+	// 4. Rapid 404/401 probe storm (12 distinct 404 paths in <25s) -> behavior_404_probe_storm
+	for i := 0; i < 12; i++ {
+		ins.EvaluatePostResponseDetailed(RecentRequest{
+			SourceIP:  "198.51.100.4",
+			Method:    "GET",
+			Path:      fmt.Sprintf("/hidden-%d", i),
+			UserAgent: "Mozilla/5.0",
+		}, 404, "Content-Type: text/html", "text/html", "404 Not Found")
+	}
+	if len(events) != 3 || events[2].RuleID != "behavior_404_probe_storm" {
+		t.Fatalf("expected behavior_404_probe_storm, got events=%+v", events)
 	}
 }
