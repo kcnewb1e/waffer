@@ -901,6 +901,34 @@ function formatRawHeaderLines(raw, fallbackLines = []) {
   }).join('');
 }
 
+function prettyBody(raw) {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    try { return JSON.stringify(JSON.parse(trimmed), null, 2); } catch (_) {}
+  }
+  return raw;
+}
+
+function buildCurlCommand(t) {
+  const path = `${t.path || '/'}${t.query ? '?' + t.query : ''}`;
+  const safePath = path.replace(/'/g, `'\\''`);
+  let cmd = `curl -i -X ${t.method || 'GET'} 'https://TARGET_HOST${safePath}'`;
+  const lines = (t.headers_sample || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const k = line.slice(0, idx).trim();
+    const v = line.slice(idx + 1).trim();
+    if (v === '[REDACTED]' || k.toLowerCase() === 'host' || k.toLowerCase() === 'content-length') continue;
+    cmd += ` \\\n  -H '${k.replace(/'/g, `'\\''`)}: ${v.replace(/'/g, `'\\''`)}'`;
+  }
+  if (t.body_sample) {
+    cmd += ` \\\n  --data-raw '${t.body_sample.replace(/'/g, `'\\''`)}'`;
+  }
+  return cmd;
+}
+
 window.inspectTraffic = (id) => {
   const t = state.trafficEvents.find((x) => x.id === id);
   if (!t) return;
