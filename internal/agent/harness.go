@@ -14,7 +14,8 @@ var (
 	rxResponseLeak    = regexp.MustCompile(`(?i)(error in your SQL syntax|SQL syntax.*MySQL|Warning.*mysql_|pg_query\(\)|SQLiteException|ORA-\d{5}|DB_PASSWORD=|AWS_SECRET_ACCESS_KEY|root:x:0:0:|Fatal error:.*Uncaught|Traceback \(most recent call last\))`)
 	rxSuspiciousInput = regexp.MustCompile(`(?i)('|"\s*or\s|\.\./|<\s*/?\s*script|\$\{|\{\{|;\s*(id|cat|whoami|curl|wget)|eval\s*\(|<\?php)`)
 	rxDangerousXSS    = regexp.MustCompile(`(?i)(<\s*/?\s*script[^>]*>|<\s*svg\b[^>]*>|on(error|load|toggle|focus|mouseover|click)\s*=|javascript\s*:|(?:alert|confirm|prompt)\s*\([^)]*\))`)
-	rxEvasionSuspect  = regexp.MustCompile(`(?i)(<\s*/?\s*script\b|on(error|load|toggle|focus|click)\s*=|<\s*svg\b|\$\{jndi:|union\s+(all\s+)?select|\.\./\.\./|<\?php)`)
+	rxDangerousCSTI   = regexp.MustCompile(`(?i)\{\{[^}]{0,120}(?:constructor|\$on|alert|confirm|prompt|eval|Function|process|_self|7\s*\*\s*7|document\.|window\.)[^}]{0,120}\}\}`)
+	rxEvasionSuspect  = regexp.MustCompile(`(?i)(<\s*/?\s*script\b|on(error|load|toggle|focus|click)\s*=|<\s*svg\b|\$\{jndi:|\{\{[^}]{0,120}(?:constructor|\$on|alert|eval|Function|7\s*\*\s*7)[^}]{0,120}\}\}|union\s+(all\s+)?select|\.\./\.\./|<\?php)`)
 )
 
 // RecentRequest is kept in a small ring buffer to correlate post-request file drops and deduplicate logs.
@@ -192,6 +193,25 @@ func (ins *Inspector) EvaluatePostResponse(rr RecentRequest, status int, content
 			cdKey := rr.Method + "|" + rr.Path + "|" + strings.ToLower(m)
 			if ins.allowEvasionTrigger(cdKey) {
 				triggerType = "evasion_suspect"
+				if ins.onTraffic != nil {
+					ins.onTraffic(shared.TrafficEvent{
+						AgentID:       ins.agentID,
+						SourceIP:      rr.SourceIP,
+						Method:        rr.Method,
+						Path:          rr.Path,
+						Query:         trunc(rr.Query, 400),
+						UserAgent:     trunc(rr.UserAgent, 200),
+						HeadersSample: trunc(rr.HeadersSample, 400),
+						BodySample:    trunc(rr.BodySample, 600),
+						Category:      "evasion_suspect",
+						Severity:      "medium",
+						Action:        "monitored",
+						RuleID:        "heuristic_evasion",
+						RuleName:      "Heuristic Evasion / Bypass Suspect",
+						StatusCode:    status,
+						CreatedAt:     time.Now().UTC(),
+					})
+				}
 			}
 		}
 	}
@@ -307,7 +327,9 @@ func isHTMLResponse(contentType, body string) bool {
 }
 
 func findReflectedToken(input, respBody string) string {
-	matches := rxDangerousXSS.FindAllString(input, 5)
+	var matches []string
+	matches = append(matches, rxDangerousXSS.FindAllString(input, 5)...)
+	matches = append(matches, rxDangerousCSTI.FindAllString(input, 5)...)
 	if len(matches) == 0 {
 		return ""
 	}

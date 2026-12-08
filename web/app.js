@@ -745,7 +745,9 @@ async function loadTraffic() {
       <td><code class="code-inline" title="${esc(t.method + ' ' + t.path + (t.query ? '?' + t.query : ''))}">${esc(t.method)} ${esc(t.path)}${t.query ? '?' + esc(t.query) : ''}</code></td>
       <td><span class="pill pill-${esc(t.severity)}">${esc(t.category)}</span><div class="small muted" style="margin-top:4px">${esc(t.rule_name)}</div></td>
       <td><span class="pill pill-${esc(t.action)}">${esc(t.action)}</span></td>
-      <td class="num"><button class="btn btn-ghost small" onclick="hardenTraffic('${esc(t.id)}')">${ICONS.shield}<span>AI Harden</span></button></td>
+      <td class="num">${t.action === 'monitored'
+        ? `<button class="btn btn-ghost small" onclick="hardenTraffic('${esc(t.id)}')">${ICONS.shield}<span>AI Harden</span></button>`
+        : `<span class="muted small" style="display:inline-flex;align-items:center;gap:4px">${ICONS.check}Protected</span>`}</td>
     </tr>
   `).join('');
 }

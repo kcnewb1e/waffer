@@ -347,3 +347,45 @@ func TestOpenBasedirSelectsSafeSensorPath(t *testing.T) {
 		t.Fatalf("expected sensor path inside allowed open_basedir, got %s", chosen)
 	}
 }
+
+func TestCSTIAndEvasionSuspectSelfHardening(t *testing.T) {
+	engine := NewRuleEngine()
+	var reflectedCount int32
+	var evasionCount int32
+	var monitoredTraffic int32
+
+	ins := NewInspector("agt_csti", "auto", engine,
+		func(ev shared.TrafficEvent) {
+			if ev.Action == "monitored" && ev.Category == "evasion_suspect" {
+				atomic.AddInt32(&monitoredTraffic, 1)
+			}
+		},
+		func(inc shared.BypassIncident) {
+			if inc.TriggerType == "reflected_payload" {
+				atomic.AddInt32(&reflectedCount, 1)
+			}
+			if inc.TriggerType == "evasion_suspect" {
+				atomic.AddInt32(&evasionCount, 1)
+			}
+		},
+		nil,
+	)
+
+	// 1. Reflected CSTI in HTML 200 OK -> triggers reflected_payload
+	ins.EvaluatePostResponse(
+		RecentRequest{ReqID: "c1", SourceIP: "198.51.100.10", Method: "GET", Path: "/", Query: "q={{constructor.constructor('alert(1)')()}}"},
+		200, "text/html", `<html><body>Result: {{constructor.constructor('alert(1)')()}}</body></html>`,
+	)
+	if atomic.LoadInt32(&reflectedCount) != 1 {
+		t.Fatalf("expected reflected_payload for CSTI, got %d", reflectedCount)
+	}
+
+	// 2. Unreflected CSTI evasion payload in 200 OK -> triggers evasion_suspect + monitored traffic log
+	ins.EvaluatePostResponse(
+		RecentRequest{ReqID: "c2", SourceIP: "198.51.100.11", Method: "GET", Path: "/api/test", Query: "q={{7*7}}"},
+		200, "application/json", `{"ok":true}`,
+	)
+	if atomic.LoadInt32(&evasionCount) != 1 || atomic.LoadInt32(&monitoredTraffic) != 1 {
+		t.Fatalf("expected evasion_suspect=1 and monitoredTraffic=1, got %d / %d", evasionCount, monitoredTraffic)
+	}
+}
