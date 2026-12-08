@@ -37,16 +37,18 @@ type Inspector struct {
 	agentID string
 	engine  *RuleEngine
 
-	mu         sync.Mutex
-	mode       string
-	recent     []RecentRequest
-	byReqID    map[string]RecentRequest
-	dedupSeen  map[string]time.Time
-	evasionCD  map[string]time.Time
-	onTraffic  func(shared.TrafficEvent)
-	onIncident func(shared.BypassIncident)
-	onEndpoint func(method, path string)
-	onOffense  func(ip, severity string)
+	mu             sync.Mutex
+	mode           string
+	recent         []RecentRequest
+	byReqID        map[string]RecentRequest
+	dedupSeen      map[string]time.Time
+	evasionCD      map[string]time.Time
+	ruleHits       map[string][]time.Time
+	onTraffic      func(shared.TrafficEvent)
+	onIncident     func(shared.BypassIncident)
+	onEndpoint     func(method, path string)
+	onOffense      func(ip, severity string)
+	onCircuitBreak func(ruleID, reason string)
 }
 
 func NewInspector(agentID, mode string, engine *RuleEngine, onTraffic func(shared.TrafficEvent), onIncident func(shared.BypassIncident), onEndpoint func(string, string)) *Inspector {
@@ -60,6 +62,7 @@ func NewInspector(agentID, mode string, engine *RuleEngine, onTraffic func(share
 		byReqID:    make(map[string]RecentRequest),
 		dedupSeen:  make(map[string]time.Time),
 		evasionCD:  make(map[string]time.Time),
+		ruleHits:   make(map[string][]time.Time),
 		onTraffic:  onTraffic,
 		onIncident: onIncident,
 		onEndpoint: onEndpoint,
@@ -87,10 +90,21 @@ func (ins *Inspector) SetOffenseHook(fn func(ip, severity string)) {
 	ins.mu.Unlock()
 }
 
-// InspectPre evaluates an incoming request before app execution (Proxy or PHP Sensor) or from log.
+func (ins *Inspector) SetCircuitBreakHook(fn func(ruleID, reason string)) {
+	ins.mu.Lock()
+	ins.onCircuitBreak = fn
+	ins.mu.Unlock()
+}
+
+// InspectPre evaluates allowlist first, then compiled WAF rules with Decision Record capture.
 func (ins *Inspector) InspectPre(req RecentRequest, fromLog bool) (blocked bool, matchedRule shared.WAFRule) {
 	if ins.onEndpoint != nil && req.Path != "" {
 		ins.onEndpoint(req.Method, req.Path)
+	}
+
+	// Highest priority: Allowlist Gate (trusted CIDRs, internal/webhook paths)
+	if ins.engine.IsAllowlisted(req.SourceIP, req.Path) {
+		return false, shared.WAFRule{}
 	}
 
 	// Dedup same request seen by both PHP Sensor and Nginx Access Log within 2 seconds
@@ -98,13 +112,16 @@ func (ins *Inspector) InspectPre(req RecentRequest, fromLog bool) (blocked bool,
 		return false, shared.WAFRule{}
 	}
 
-	if rule, ok := ins.engine.Match(req.Path, req.Query, req.BodySample, req.HeadersSample, req.UserAgent, req.SourceIP); ok {
+	if rule, mField, mSample, ok := ins.engine.MatchDetailed(req.Path, req.Query, req.BodySample, req.HeadersSample, req.UserAgent, req.SourceIP); ok {
 		mode := ins.Mode()
 		action := "blocked"
 		status := http.StatusForbidden
 		if fromLog {
 			status = req.Status
 			action = "monitored"
+		} else if rule.Action == "shadow" {
+			action = "shadow"
+			status = 200
 		} else if mode == "monitor" || rule.Action == "monitor" {
 			action = "monitored"
 		}
@@ -129,23 +146,59 @@ func (ins *Inspector) InspectPre(req RecentRequest, fromLog bool) (blocked bool,
 				Action:        action,
 				RuleID:        rule.ID,
 				RuleName:      rule.Name,
+				RuleVersion:   rule.Version,
+				MatchedField:  mField,
+				MatchedSample: mSample,
 				StatusCode:    status,
 				CreatedAt:     time.Now().UTC(),
 			})
 		}
 
+		// Circuit breaker for enforced AI rules (demote to shadow if abnormal block spike)
+		if !fromLog && (action == "hardened" || (rule.Source == "ai_self_hardening" && action == "blocked")) {
+			if tripped, reason := ins.checkRuleCircuitBreaker(rule.ID); tripped {
+				ins.engine.DemoteRuleLocal(rule.ID)
+				ins.mu.Lock()
+				cb := ins.onCircuitBreak
+				ins.mu.Unlock()
+				if cb != nil {
+					go cb(rule.ID, reason)
+				}
+			}
+		}
+
 		ins.mu.Lock()
 		offenseHook := ins.onOffense
 		ins.mu.Unlock()
-		if offenseHook != nil && (rule.Severity == "high" || rule.Severity == "critical") {
+		if offenseHook != nil && action != "shadow" && (rule.Severity == "high" || rule.Severity == "critical") {
 			offenseHook(req.SourceIP, rule.Severity)
 		}
 
-		return action != "monitored" && !fromLog, rule
+		return action != "monitored" && action != "shadow" && !fromLog, rule
 	}
 
 	ins.RecordRecent(req)
 	return false, shared.WAFRule{}
+}
+
+func (ins *Inspector) checkRuleCircuitBreaker(ruleID string) (bool, string) {
+	now := time.Now()
+	cutoff := now.Add(-60 * time.Second)
+	ins.mu.Lock()
+	defer ins.mu.Unlock()
+	var kept []time.Time
+	for _, t := range ins.ruleHits[ruleID] {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+	kept = append(kept, now)
+	if len(kept) >= 25 {
+		delete(ins.ruleHits, ruleID)
+		return true, "exceeded 25 blocks within 60s"
+	}
+	ins.ruleHits[ruleID] = kept
+	return false, ""
 }
 
 // RecordRecent saves a request in the tracker for post-response analysis and file-drop correlation.

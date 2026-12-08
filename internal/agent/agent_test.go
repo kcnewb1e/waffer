@@ -389,3 +389,72 @@ func TestCSTIAndEvasionSuspectSelfHardening(t *testing.T) {
 		t.Fatalf("expected evasion_suspect=1 and monitoredTraffic=1, got %d / %d", evasionCount, monitoredTraffic)
 	}
 }
+
+func TestAllowlistGateShadowModeAndCircuitBreaker(t *testing.T) {
+	engine := NewRuleEngine()
+	engine.SetAllowlist(shared.AllowlistConfig{
+		CIDRs:        []string{"10.50.0.0/16"},
+		PathPrefixes: []string{"/api/webhooks/"},
+	})
+	engine.UpdateRules("h1", []shared.WAFRule{
+		{
+			ID: "r_shadow", Name: "Shadow AI Rule", Category: "self_hardened", Severity: "high",
+			Source: "ai_self_hardening", TargetField: "query", Pattern: "SHADOW_TEST",
+			IsRegex: false, Action: "shadow", Enabled: true, Version: 1,
+		},
+		{
+			ID: "r_ai_block", Name: "Enforced AI Rule", Category: "self_hardened", Severity: "high",
+			Source: "ai_self_hardening", TargetField: "query", Pattern: "TRIP_CB",
+			IsRegex: false, Action: "block", Enabled: true, Version: 2,
+		},
+	})
+
+	var shadowLogged int32
+	var cbTripped int32
+	var lastField string
+
+	ins := NewInspector("agt_guard", "auto", engine,
+		func(ev shared.TrafficEvent) {
+			if ev.Action == "shadow" {
+				atomic.AddInt32(&shadowLogged, 1)
+				lastField = ev.MatchedField
+			}
+		}, nil, nil,
+	)
+	ins.SetCircuitBreakHook(func(ruleID, reason string) {
+		if ruleID == "r_ai_block" {
+			atomic.AddInt32(&cbTripped, 1)
+		}
+	})
+
+	// 1. Allowlist Gate bypasses all WAF rules
+	if blocked, _ := ins.InspectPre(RecentRequest{SourceIP: "10.50.1.9", Method: "POST", Path: "/login", Query: "q=TRIP_CB"}, false); blocked {
+		t.Fatal("expected allowlisted CIDR to bypass WAF")
+	}
+	if blocked, _ := ins.InspectPre(RecentRequest{SourceIP: "198.51.100.8", Method: "POST", Path: "/api/webhooks/stripe", Query: "q=TRIP_CB"}, false); blocked {
+		t.Fatal("expected allowlisted webhook path to bypass WAF")
+	}
+
+	// 2. Shadow rule logs 'shadow' with decision record, does NOT block
+	if blocked, _ := ins.InspectPre(RecentRequest{SourceIP: "198.51.100.9", Method: "GET", Path: "/search", Query: "q=SHADOW_TEST"}, false); blocked {
+		t.Fatal("shadow rule must not block live request")
+	}
+	if atomic.LoadInt32(&shadowLogged) != 1 || lastField != "query" {
+		t.Fatalf("expected shadow event logged with matched_field=query, got count=%d field=%s", shadowLogged, lastField)
+	}
+
+	// 3. Circuit Breaker trips after 25 blocks in 60s and demotes rule locally to shadow
+	for i := 0; i < 25; i++ {
+		blocked, _ := ins.InspectPre(RecentRequest{SourceIP: "198.51.100.20", Method: "GET", Path: "/search", Query: "q=TRIP_CB"}, false)
+		if !blocked {
+			t.Fatalf("expected block on hit #%d before circuit breaker trips", i+1)
+		}
+	}
+	time.Sleep(25 * time.Millisecond)
+	if atomic.LoadInt32(&cbTripped) != 1 {
+		t.Fatalf("expected circuit breaker to trip once, got %d", cbTripped)
+	}
+	if blocked, _ := ins.InspectPre(RecentRequest{SourceIP: "198.51.100.20", Method: "GET", Path: "/search", Query: "q=TRIP_CB"}, false); blocked {
+		t.Fatal("expected demoted rule to act as shadow after circuit breaker tripped")
+	}
+}

@@ -284,6 +284,7 @@
                   <option value="">All Actions</option>
                   <option value="blocked">Blocked</option>
                   <option value="hardened">Hardened</option>
+                  <option value="shadow">Shadow (Would Block)</option>
                   <option value="monitored">Monitored</option>
                 </select>
               </div>
@@ -325,10 +326,13 @@
                   <h3>WAF Rulesets</h3>
                   <p class="muted small" style="margin:4px 0 0">All builtin and AI-generated rules are active by default. Disable any rule below if a false positive occurs.</p>
                 </div>
-                <button class="btn btn-primary small" id="btn-open-rule-modal">
-                  <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                  <span>New Custom Rule</span>
-                </button>
+                <div class="btn-row">
+                  <button class="btn btn-warn small" id="btn-kill-switch">Pause All AI Rules</button>
+                  <button class="btn btn-primary small" id="btn-open-rule-modal">
+                    <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    <span>New Custom Rule</span>
+                  </button>
+                </div>
               </div>
               <div class="table-wrap">
                 <table>
@@ -347,6 +351,30 @@
                 </table>
               </div>
             </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Tamper-Evident Audit Log</h3>
+                  <p class="muted small" style="margin:4px 0 0">Hash-chained record of rule promotions, toggles, allowlist, and agent changes.</p>
+                </div>
+                <span id="audit-chain-badge" class="pill pill-active">CHAIN VERIFIED</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Actor</th>
+                      <th>Action</th>
+                      <th>Target</th>
+                      <th>Details</th>
+                    </tr>
+                  </thead>
+                  <tbody id="audit-table"></tbody>
+                </table>
+              </div>
+            </div>
           </section>
 
           <!-- VIEW: SETTINGS -->
@@ -354,20 +382,28 @@
             <div class="settings-grid">
               <div class="card">
                 <div class="card-head">
-                  <h3>Master Endpoint</h3>
+                  <h3>Master &amp; Allowlist Gate</h3>
                 </div>
-                <p class="muted small">Public URL embedded inside Linux and Windows agent installers.</p>
+                <p class="muted small">Allowlist rules are evaluated before all WAF &amp; AI rules.</p>
                 <div class="form-stack" style="margin-top:14px">
                   <div class="field-group">
                     <label>Master Public URL</label>
                     <input id="set-puburl" placeholder="https://waf.yourdomain.com" />
+                  </div>
+                  <div class="field-group">
+                    <label>Trusted IPs / CIDRs (comma-separated)</label>
+                    <textarea id="set-allow-cidrs" rows="3" placeholder="127.0.0.1/32, ::1/128"></textarea>
+                  </div>
+                  <div class="field-group">
+                    <label>Trusted Path Prefixes (comma-separated)</label>
+                    <textarea id="set-allow-paths" rows="3" placeholder="/.well-known/acme-challenge/, /wp-cron.php, /healthz"></textarea>
                   </div>
                 </div>
               </div>
 
               <div class="card">
                 <div class="card-head">
-                  <h3>External AI Engine</h3>
+                  <h3>External AI Engine &amp; Budget</h3>
                 </div>
                 <p class="muted small">Stored exclusively on Master. Powers autonomous self-hardening and finding verification.</p>
                 <div class="form-stack" style="margin-top:14px">
@@ -386,15 +422,22 @@
                       <input id="set-model" placeholder="gemini-2.5-flash / gpt-4o-mini" />
                     </div>
                   </div>
-                  <div class="field-group">
-                    <label>Custom Base URL (Optional)</label>
-                    <input id="set-baseurl" placeholder="Leave blank for provider default" />
+                  <div class="grid-2-tight">
+                    <div class="field-group">
+                      <label>Custom Base URL (Optional)</label>
+                      <input id="set-baseurl" placeholder="Leave blank for provider default" />
+                    </div>
+                    <div class="field-group">
+                      <label>Daily AI Call Budget <span id="ai-usage-label" class="muted small"></span></label>
+                      <input id="set-budget" type="number" min="1" max="10000" value="100" />
+                    </div>
                   </div>
                   <div class="field-group">
                     <label>API Key <span id="key-status" class="muted small"></span></label>
                     <input id="set-apikey" type="password" placeholder="Enter new API key (leave blank to keep current)" />
                   </div>
                   <label class="check-row"><input type="checkbox" id="set-autoharden" /> Enable autonomous AI self-hardening</label>
+                  <label class="check-row"><input type="checkbox" id="set-autoenforce" /> Auto-enforce new AI rules immediately (uncheck for safe Shadow mode first)</label>
 
                   <div class="btn-row" style="margin-top:6px">
                     <button class="btn btn-primary" id="btn-save-settings">Save Settings</button>

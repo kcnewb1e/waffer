@@ -112,13 +112,13 @@ body {
 .main-inner { max-width: 1340px; margin: 0 auto; }
 
 /* Controls */
-input, select {
+input, select, textarea {
   width: 100%; background: var(--bg); color: var(--text);
   border: 1px solid var(--border); border-radius: 8px;
-  padding: 9px 12px; font-size: 13px; outline: none;
+  padding: 9px 12px; font-size: 13px; outline: none; font-family: inherit;
   transition: border-color 0.15s ease;
 }
-input:focus, select:focus { border-color: var(--primary); }
+input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 input[type="checkbox"] {
   width: 15px; height: 15px; padding: 0; margin: 0;
   accent-color: var(--primary); cursor: pointer; flex-shrink: 0;
@@ -357,7 +357,7 @@ tr.clickable:hover { background: var(--surface-2); cursor: pointer; }
 .pill-online, .pill-active, .pill-ai_safe { background: rgba(16,185,129,0.14); color: #34d399; }
 .pill-offline, .pill-pending, .pill-disabled, .pill-false_positive { background: rgba(139,155,180,0.14); color: var(--muted); }
 .pill-critical, .pill-high, .pill-blocked { background: rgba(239,68,68,0.14); color: #f87171; }
-.pill-medium, .pill-monitored, .pill-open { background: rgba(245,158,11,0.14); color: #fbbf24; }
+.pill-medium, .pill-monitored, .pill-shadow, .pill-open { background: rgba(245,158,11,0.14); color: #fbbf24; }
 .pill-info, .pill-low, .pill-resolved, .pill-hardened { background: rgba(59,130,246,0.14); color: #60a5fa; }
 
 /* Notifications & Toasts */

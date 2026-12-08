@@ -67,17 +67,24 @@ type HeartbeatRequest struct {
 	RulesHash  string  `json:"rules_hash"`
 }
 
+// AllowlistConfig holds trusted CIDRs and path prefixes evaluated before WAF rules.
+type AllowlistConfig struct {
+	CIDRs        []string `json:"cidrs"`
+	PathPrefixes []string `json:"path_prefixes"`
+}
+
 // HeartbeatResponse returns active rules and commands to the Agent.
 type HeartbeatResponse struct {
-	OK          bool         `json:"ok"`
-	RulesHash   string       `json:"rules_hash"`
-	Rules       []WAFRule    `json:"rules,omitempty"`
-	ForceScan   bool         `json:"force_scan,omitempty"`
-	AgentMode   string       `json:"agent_mode,omitempty"`
-	WatchPaths  []string     `json:"watch_paths,omitempty"`
-	UpstreamURL string       `json:"upstream_url,omitempty"`
-	ListenAddr  string       `json:"listen_addr,omitempty"`
-	ServerTime  time.Time    `json:"server_time"`
+	OK          bool             `json:"ok"`
+	RulesHash   string           `json:"rules_hash"`
+	Rules       []WAFRule        `json:"rules,omitempty"`
+	Allowlist   *AllowlistConfig `json:"allowlist,omitempty"`
+	ForceScan   bool             `json:"force_scan,omitempty"`
+	AgentMode   string           `json:"agent_mode,omitempty"`
+	WatchPaths  []string         `json:"watch_paths,omitempty"`
+	UpstreamURL string           `json:"upstream_url,omitempty"`
+	ListenAddr  string           `json:"listen_addr,omitempty"`
+	ServerTime  time.Time        `json:"server_time"`
 }
 
 // EnumerationReport captures full server/API inventory from an Agent.
@@ -140,6 +147,9 @@ type TrafficEvent struct {
 	Action        string    `json:"action"` // "blocked", "monitored", "hardened"
 	RuleID        string    `json:"rule_id"`
 	RuleName      string    `json:"rule_name"`
+	RuleVersion   int       `json:"rule_version"`
+	MatchedField  string    `json:"matched_field,omitempty"`
+	MatchedSample string    `json:"matched_sample,omitempty"`
 	StatusCode    int       `json:"status_code"`
 	CreatedAt     time.Time `json:"created_at"`
 }
@@ -174,21 +184,38 @@ type WAFRule struct {
 	PathPrefix  string    `json:"path_prefix"`  // optional scope e.g. "/api/upload"
 	Pattern     string    `json:"pattern"`      // regex or substring
 	IsRegex     bool      `json:"is_regex"`
-	Action      string    `json:"action"` // "block", "monitor"
-	Enabled     bool      `json:"enabled"`
-	HitCount    int64     `json:"hit_count"`
-	Reason      string    `json:"reason,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	Action      string     `json:"action"` // "block", "monitor", "shadow"
+	Enabled     bool       `json:"enabled"`
+	Version     int        `json:"version"`
+	HitCount    int64      `json:"hit_count"`
+	Reason      string     `json:"reason,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
 }
 
 // AISettings stores external AI provider config on Master only.
 type AISettings struct {
-	Provider    string `json:"provider"` // "openai", "gemini", "anthropic", "custom"
-	APIKey      string `json:"api_key"`
-	BaseURL     string `json:"base_url"`
-	Model       string `json:"model"`
-	AutoHarden  bool   `json:"auto_harden"`
-	AutoAnalyze bool   `json:"auto_analyze"`
+	Provider       string `json:"provider"` // "openai", "gemini", "anthropic", "custom"
+	APIKey         string `json:"api_key"`
+	BaseURL        string `json:"base_url"`
+	Model          string `json:"model"`
+	AutoHarden     bool   `json:"auto_harden"`
+	AutoAnalyze    bool   `json:"auto_analyze"`
+	AutoEnforceAI  bool   `json:"auto_enforce_ai"`  // if false, AI rules start in safe "shadow" mode
+	DailyCallLimit int    `json:"daily_call_limit"` // 0 or default 100
+	KillSwitch     bool   `json:"kill_switch"`      // emergency pause for all AI rules
+}
+
+// AuditLogEntry records tamper-evident hash-chained administrative actions.
+type AuditLogEntry struct {
+	ID        string    `json:"id"`
+	Actor     string    `json:"actor"`
+	Action    string    `json:"action"`
+	Target    string    `json:"target"`
+	Detail    string    `json:"detail"`
+	PrevHash  string    `json:"prev_hash"`
+	EntryHash string    `json:"entry_hash"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // NotificationEvent is pushed to the Dashboard UI via SSE.

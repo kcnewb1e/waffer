@@ -81,6 +81,12 @@ func NewRunner(cfg shared.AgentConfig) (*Runner, error) {
 		r.recordObservedEndpoint,
 	)
 	r.inspector.SetOffenseHook(fw.RecordOffense)
+	r.inspector.SetCircuitBreakHook(func(ruleID, reason string) {
+		_ = r.postJSON("/api/agent/circuit-break", map[string]string{
+			"rule_id": ruleID,
+			"reason":  reason,
+		}, nil)
+	})
 
 	// Inline Reverse Proxy (for explicit proxy mode or non-PHP apps with ListenAddr+UpstreamURL)
 	if cfg.Mode == "proxy" && cfg.UpstreamURL != "" && cfg.ListenAddr != "" {
@@ -220,6 +226,9 @@ func (r *Runner) doHeartbeat() (forceScan bool) {
 	}
 	if len(resp.Rules) > 0 || (resp.RulesHash != "" && resp.RulesHash != r.engine.Hash()) {
 		r.engine.UpdateRules(resp.RulesHash, resp.Rules)
+		if resp.Allowlist != nil {
+			r.engine.SetAllowlist(*resp.Allowlist)
+		}
 		log.Printf("[agent] synced %d WAF rules (hash: %s)", len(resp.Rules), resp.RulesHash)
 	}
 	if resp.AgentMode != "" {

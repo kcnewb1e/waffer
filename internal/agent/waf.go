@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -20,15 +21,85 @@ type compiledRule struct {
 	Regex *regexp.Regexp
 }
 
-// RuleEngine compiles and evaluates WAF rules in-memory with zero external I/O.
+// RuleEngine compiles and evaluates WAF rules and allowlists in-memory with zero external I/O.
 type RuleEngine struct {
-	mu    sync.RWMutex
-	hash  string
-	rules []compiledRule
+	mu           sync.RWMutex
+	hash         string
+	rules        []compiledRule
+	allowNets    []*net.IPNet
+	allowIPs     map[string]bool
+	allowPaths   []string
 }
 
 func NewRuleEngine() *RuleEngine {
-	return &RuleEngine{}
+	return &RuleEngine{
+		allowIPs: make(map[string]bool),
+	}
+}
+
+func (e *RuleEngine) SetAllowlist(cfg shared.AllowlistConfig) {
+	var nets []*net.IPNet
+	ips := map[string]bool{}
+	for _, raw := range cfg.CIDRs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if strings.Contains(raw, "/") {
+			if _, ipnet, err := net.ParseCIDR(raw); err == nil {
+				nets = append(nets, ipnet)
+			}
+		} else if ip := net.ParseIP(raw); ip != nil {
+			ips[ip.String()] = true
+		}
+	}
+	var paths []string
+	for _, p := range cfg.PathPrefixes {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	e.mu.Lock()
+	e.allowNets = nets
+	e.allowIPs = ips
+	e.allowPaths = paths
+	e.mu.Unlock()
+}
+
+func (e *RuleEngine) IsAllowlisted(ipStr, reqPath string) bool {
+	e.mu.RLock()
+	nets := e.allowNets
+	ips := e.allowIPs
+	paths := e.allowPaths
+	e.mu.RUnlock()
+
+	if ip := net.ParseIP(strings.TrimSpace(ipStr)); ip != nil {
+		if ips[ip.String()] {
+			return true
+		}
+		for _, n := range nets {
+			if n.Contains(ip) {
+				return true
+			}
+		}
+	}
+	for _, p := range paths {
+		if strings.HasPrefix(reqPath, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *RuleEngine) DemoteRuleLocal(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range e.rules {
+		if e.rules[i].Rule.ID == id {
+			e.rules[i].Rule.Action = "shadow"
+		}
+	}
 }
 
 func (e *RuleEngine) UpdateRules(hash string, list []shared.WAFRule) {
@@ -79,6 +150,11 @@ func (e *RuleEngine) Hash() string {
 }
 
 func (e *RuleEngine) Match(reqPath, rawQuery, body, headersStr, userAgent, sourceIP string) (shared.WAFRule, bool) {
+	r, _, _, ok := e.MatchDetailed(reqPath, rawQuery, body, headersStr, userAgent, sourceIP)
+	return r, ok
+}
+
+func (e *RuleEngine) MatchDetailed(reqPath, rawQuery, body, headersStr, userAgent, sourceIP string) (shared.WAFRule, string, string, bool) {
 	e.mu.RLock()
 	rules := e.rules
 	e.mu.RUnlock()
@@ -90,8 +166,12 @@ func (e *RuleEngine) Match(reqPath, rawQuery, body, headersStr, userAgent, sourc
 		if r.PathPrefix != "" && !strings.HasPrefix(reqPath, r.PathPrefix) {
 			continue
 		}
+		field := r.TargetField
+		if field == "" {
+			field = "any"
+		}
 		var hay string
-		switch r.TargetField {
+		switch field {
 		case "path":
 			hay = reqPath
 		case "query":
@@ -108,14 +188,14 @@ func (e *RuleEngine) Match(reqPath, rawQuery, body, headersStr, userAgent, sourc
 			hay = combined
 		}
 		if cr.Regex != nil {
-			if cr.Regex.MatchString(hay) {
-				return r, true
+			if m := cr.Regex.FindString(hay); m != "" {
+				return r, field, trunc(m, 120), true
 			}
 		} else if r.Pattern != "" && strings.Contains(strings.ToLower(hay), strings.ToLower(r.Pattern)) {
-			return r, true
+			return r, field, trunc(r.Pattern, 120), true
 		}
 	}
-	return shared.WAFRule{}, false
+	return shared.WAFRule{}, "", "", false
 }
 
 type ProxyWAF struct {

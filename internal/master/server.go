@@ -33,6 +33,16 @@ type Server struct {
 	sseMu      sync.Mutex
 	sseClients map[chan shared.NotificationEvent]struct{}
 	aiSem      chan struct{}
+
+	guardMu  sync.Mutex
+	ipIncLog map[string][]time.Time
+	incCache map[string]cachedRuleResult
+}
+
+type cachedRuleResult struct {
+	Rule      shared.WAFRule
+	Summary   string
+	ExpiresAt time.Time
 }
 
 func NewServer(store *Store, ai *AIEngine, webEmbed embed.FS, downloadsDir, sessionKey, defaultPublicURL string) (*Server, error) {
@@ -57,6 +67,8 @@ func NewServer(store *Store, ai *AIEngine, webEmbed embed.FS, downloadsDir, sess
 		defaultPub:   strings.TrimRight(defaultPublicURL, "/"),
 		sseClients:   make(map[chan shared.NotificationEvent]struct{}),
 		aiSem:        make(chan struct{}, 2),
+		ipIncLog:     make(map[string][]time.Time),
+		incCache:     make(map[string]cachedRuleResult),
 	}, nil
 }
 
@@ -76,6 +88,7 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("POST /api/agent/findings", s.withAgentAuth(s.handleAgentFindings))
 	mux.HandleFunc("POST /api/agent/traffic", s.withAgentAuth(s.handleAgentTraffic))
 	mux.HandleFunc("POST /api/agent/incidents", s.withAgentAuth(s.handleAgentIncident))
+	mux.HandleFunc("POST /api/agent/circuit-break", s.withAgentAuth(s.handleAgentCircuitBreak))
 
 	// Public one-click installer scripts & agent binaries
 	mux.HandleFunc("GET /install/{file}", s.handleInstallScript)
@@ -102,7 +115,11 @@ func (s *Server) Router() http.Handler {
 	mux.HandleFunc("GET /api/rules", s.withAdminAuth(s.handleListRules))
 	mux.HandleFunc("POST /api/rules", s.withAdminAuth(s.handleCreateRule))
 	mux.HandleFunc("POST /api/rules/{id}/toggle", s.withAdminAuth(s.handleToggleRule))
+	mux.HandleFunc("POST /api/rules/{id}/promote", s.withAdminAuth(s.handlePromoteRule))
+	mux.HandleFunc("POST /api/rules/{id}/demote", s.withAdminAuth(s.handleDemoteRule))
 	mux.HandleFunc("DELETE /api/rules/{id}", s.withAdminAuth(s.handleDeleteRule))
+	mux.HandleFunc("POST /api/hardening/kill-switch", s.withAdminAuth(s.handleKillSwitch))
+	mux.HandleFunc("GET /api/audit", s.withAdminAuth(s.handleListAudit))
 
 	mux.HandleFunc("GET /api/incidents", s.withAdminAuth(s.handleListIncidents))
 	mux.HandleFunc("GET /api/notifications", s.withAdminAuth(s.handleListNotifications))
@@ -389,7 +406,7 @@ func (s *Server) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, ag
 		})
 	}
 
-	rulesHash, rules, err := s.store.RulesHashForAgent(ag.ID)
+	rulesHash, rules, allow, err := s.store.RulesHashForAgent(ag.ID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -407,6 +424,7 @@ func (s *Server) handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, ag
 	}
 	if hb.RulesHash != rulesHash {
 		resp.Rules = rules
+		resp.Allowlist = &allow
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -499,6 +517,18 @@ func (s *Server) autoTriageFinding(aiCfg shared.AISettings, f shared.Finding, ag
 		return
 	}
 
+	if allowed, _ := s.store.TryConsumeAIBudget(aiCfg.DailyCallLimit); !allowed {
+		s.emitNotification(shared.NotificationEvent{
+			Type:      "finding",
+			Severity:  f.Severity,
+			AgentID:   ag.ID,
+			AgentName: ag.Name,
+			Title:     fmt.Sprintf("[%s] %s (AI Budget Limit)", strings.ToUpper(f.Category), ag.Name),
+			Message:   fmt.Sprintf("%s (%s)", f.FilePath, f.RuleMatched),
+		})
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 
@@ -573,23 +603,55 @@ func (s *Server) handleAgentIncident(w http.ResponseWriter, r *http.Request, ag 
 		inc.DetectedAt = time.Now().UTC()
 	}
 
+	// 1. Semantic incident dedup cache (absorbs repeated anomaly bursts with 0 LLM calls)
+	semKey := normalizeIncidentKey(inc)
+	if cached, ok := s.getIncidentCache(semKey); ok {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":          true,
+			"rule":        cached.Rule,
+			"summary":     cached.Summary + " (cached)",
+			"engine_used": "semantic_cache",
+		})
+		return
+	}
+
 	aiCfg, _ := s.store.GetAISettings()
+
+	// 2. Per-IP incident rate limit + Global Daily AI Call Budget
+	engineNote := ""
+	if aiCfg.KillSwitch {
+		aiCfg.AutoHarden = false
+		engineNote = "kill_switch_active"
+	} else if !s.allowIncidentIP(inc.SourceIP) {
+		aiCfg.AutoHarden = false
+		engineNote = "ip_rate_limited"
+	} else if aiCfg.AutoHarden && strings.TrimSpace(aiCfg.APIKey) != "" {
+		if ok, _ := s.store.TryConsumeAIBudget(aiCfg.DailyCallLimit); !ok {
+			aiCfg.AutoHarden = false
+			engineNote = "daily_budget_exhausted"
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 28*time.Second)
 	defer cancel()
 
 	rule, summary, engineUsed := s.ai.GenerateSelfHardeningRule(ctx, aiCfg, inc)
+	if engineNote != "" && engineUsed == "deterministic_fallback" {
+		engineUsed = "fallback:" + engineNote
+	}
 	if err := s.store.UpsertRule(rule); err != nil {
 		log.Printf("failed to save self-hardening rule: %v", err)
 	}
 	_ = s.store.SaveBypassIncident(inc, summary, rule.ID, engineUsed)
+	s.setIncidentCache(semKey, rule, summary)
 
 	s.emitNotification(shared.NotificationEvent{
 		Type:      "self_hardening",
 		Severity:  "high",
 		AgentID:   ag.ID,
 		AgentName: ag.Name,
-		Title:     fmt.Sprintf("Self-Hardening Aktif: %s", ag.Name),
-		Message:   fmt.Sprintf("Serangan lolos (%s) di %s %s. Rule baru '%s' langsung diterapkan (%s).", inc.TriggerType, inc.Method, inc.Path, rule.Name, engineUsed),
+		Title:     fmt.Sprintf("Self-Hardening (%s): %s", strings.ToUpper(rule.Action), ag.Name),
+		Message:   fmt.Sprintf("Bypass (%s) di %s %s. Rule '%s' (%s).", inc.TriggerType, inc.Method, inc.Path, rule.Name, engineUsed),
 	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -598,6 +660,28 @@ func (s *Server) handleAgentIncident(w http.ResponseWriter, r *http.Request, ag 
 		"summary":     summary,
 		"engine_used": engineUsed,
 	})
+}
+
+func (s *Server) handleAgentCircuitBreak(w http.ResponseWriter, r *http.Request, ag *shared.AgentRecord) {
+	var body struct {
+		RuleID string `json:"rule_id"`
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.RuleID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+	_ = s.store.DemoteRuleToShadow(body.RuleID)
+	s.store.RecordAudit("agent:"+ag.ID, "CIRCUIT_BREAKER_DEMOTE", body.RuleID, body.Reason)
+	s.emitNotification(shared.NotificationEvent{
+		Type:      "self_hardening",
+		Severity:  "critical",
+		AgentID:   ag.ID,
+		AgentName: ag.Name,
+		Title:     fmt.Sprintf("Circuit Breaker: %s", ag.Name),
+		Message:   fmt.Sprintf("Rule %s otomatis diturunkan ke SHADOW: %s", body.RuleID, body.Reason),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // Installers & Downloads
@@ -708,6 +792,7 @@ func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	s.store.RecordAudit("admin", "CREATE_AGENT", bundle.Agent.ID, fmt.Sprintf("name=%s mode=%s", bundle.Agent.Name, bundle.Agent.Mode))
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"agent":      bundle.Agent,
 		"installers": s.buildInstallerLinks(r, bundle.InstallToken),
@@ -753,6 +838,7 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.store.RecordAudit("admin", "UPDATE_AGENT", id, fmt.Sprintf("mode=%s", body.Mode))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -771,6 +857,7 @@ func (s *Server) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.store.RecordAudit("admin", "DELETE_AGENT", id, "")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -916,6 +1003,13 @@ func (s *Server) handleBulkAnalyzeFindings(w http.ResponseWriter, r *http.Reques
 					mu.Unlock()
 					continue
 				}
+				if ok, _ := s.store.TryConsumeAIBudget(aiCfg.DailyCallLimit); !ok {
+					mu.Lock()
+					failed += len(g.ids)
+					lastErr = "daily AI call budget exhausted"
+					mu.Unlock()
+					continue
+				}
 				verdict, analysis, err := s.ai.VerifyFinding(ctx, aiCfg, g.sample)
 				mu.Lock()
 				if err != nil {
@@ -1009,6 +1103,7 @@ func (s *Server) handleCreateRule(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.store.RecordAudit("admin", "CREATE_RULE", rule.ID, fmt.Sprintf("name=%s action=%s", rule.Name, rule.Action))
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "rule": rule})
 }
 
@@ -1025,6 +1120,27 @@ func (s *Server) handleToggleRule(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.store.RecordAudit("admin", "TOGGLE_RULE", id, fmt.Sprintf("enabled=%v", body.Enabled))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handlePromoteRule(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.store.PromoteRule(id); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	s.store.RecordAudit("admin", "PROMOTE_RULE", id, "action=block")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleDemoteRule(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.store.DemoteRuleToShadow(id); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	s.store.RecordAudit("admin", "DEMOTE_RULE", id, "action=shadow")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -1034,7 +1150,35 @@ func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.store.RecordAudit("admin", "DELETE_RULE", id, "")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleKillSwitch(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Paused bool `json:"paused"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+	aiCfg, _ := s.store.GetAISettings()
+	aiCfg.KillSwitch = body.Paused
+	if err := s.store.SaveAISettings(aiCfg); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	s.store.RecordAudit("admin", "KILL_SWITCH", "ai_self_hardening", fmt.Sprintf("paused=%v", body.Paused))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "kill_switch": body.Paused})
+}
+
+func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
+	logs, valid, err := s.store.ListAuditLogs(100)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"logs": logs, "chain_valid": valid})
 }
 
 func (s *Server) handleListIncidents(w http.ResponseWriter, r *http.Request) {
@@ -1067,22 +1211,28 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"public_url": s.resolvePublicURL(r),
+		"allowlist":  s.store.GetAllowlist(),
 		"ai": map[string]any{
-			"provider":     aiCfg.Provider,
-			"base_url":     aiCfg.BaseURL,
-			"model":        aiCfg.Model,
-			"auto_harden":  aiCfg.AutoHarden,
-			"auto_analyze": aiCfg.AutoAnalyze,
-			"has_key":      aiCfg.APIKey != "",
-			"masked_key":   masked,
+			"provider":         aiCfg.Provider,
+			"base_url":         aiCfg.BaseURL,
+			"model":            aiCfg.Model,
+			"auto_harden":      aiCfg.AutoHarden,
+			"auto_analyze":     aiCfg.AutoAnalyze,
+			"auto_enforce_ai":  aiCfg.AutoEnforceAI,
+			"daily_call_limit": aiCfg.DailyCallLimit,
+			"kill_switch":      aiCfg.KillSwitch,
+			"calls_today":      s.store.GetAIDailyCalls(),
+			"has_key":          aiCfg.APIKey != "",
+			"masked_key":       masked,
 		},
 	})
 }
 
 func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		PublicURL string            `json:"public_url"`
-		AI        shared.AISettings `json:"ai"`
+		PublicURL string                  `json:"public_url"`
+		AI        shared.AISettings       `json:"ai"`
+		Allowlist *shared.AllowlistConfig `json:"allowlist"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
@@ -1095,6 +1245,11 @@ func (s *Server) handleSaveSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	if body.Allowlist != nil {
+		_ = s.store.SaveAllowlist(*body.Allowlist)
+		s.store.RecordAudit("admin", "UPDATE_ALLOWLIST", "global", fmt.Sprintf("cidrs=%d paths=%d", len(body.Allowlist.CIDRs), len(body.Allowlist.PathPrefixes)))
+	}
+	s.store.RecordAudit("admin", "UPDATE_SETTINGS", "ai_engine", fmt.Sprintf("provider=%s auto_enforce=%v limit=%d", body.AI.Provider, body.AI.AutoEnforceAI, body.AI.DailyCallLimit))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -1154,4 +1309,63 @@ func sanitizeFilename(s string) string {
 		return "agent"
 	}
 	return b.String()
+}
+
+func (s *Server) allowIncidentIP(ip string) bool {
+	if ip == "" {
+		return true
+	}
+	now := time.Now()
+	cutoff := now.Add(-1 * time.Hour)
+	s.guardMu.Lock()
+	defer s.guardMu.Unlock()
+	var kept []time.Time
+	for _, t := range s.ipIncLog[ip] {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) >= 6 {
+		s.ipIncLog[ip] = kept
+		return false
+	}
+	s.ipIncLog[ip] = append(kept, now)
+	return true
+}
+
+func normalizeIncidentKey(inc shared.BypassIncident) string {
+	path := strings.ToLower(strings.TrimSpace(inc.Path))
+	raw := strings.ToLower(strings.TrimSpace(inc.Query + " " + inc.BodySample))
+	if len(raw) > 120 {
+		raw = raw[:120]
+	}
+	return HashString(inc.AgentID + "|" + inc.TriggerType + "|" + inc.Method + "|" + path + "|" + raw)
+}
+
+func (s *Server) getIncidentCache(key string) (cachedRuleResult, bool) {
+	now := time.Now()
+	s.guardMu.Lock()
+	defer s.guardMu.Unlock()
+	if c, ok := s.incCache[key]; ok && now.Before(c.ExpiresAt) {
+		return c, true
+	}
+	return cachedRuleResult{}, false
+}
+
+func (s *Server) setIncidentCache(key string, rule shared.WAFRule, summary string) {
+	now := time.Now()
+	s.guardMu.Lock()
+	defer s.guardMu.Unlock()
+	if len(s.incCache) > 300 {
+		for k, v := range s.incCache {
+			if now.After(v.ExpiresAt) {
+				delete(s.incCache, k)
+			}
+		}
+	}
+	s.incCache[key] = cachedRuleResult{
+		Rule:      rule,
+		Summary:   summary,
+		ExpiresAt: now.Add(30 * time.Minute),
+	}
 }

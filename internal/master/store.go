@@ -178,9 +178,39 @@ CREATE TABLE IF NOT EXISTS finding_ai_cache (
 	analysis TEXT NOT NULL,
 	updated_at DATETIME NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ai_usage (
+	day TEXT PRIMARY KEY,
+	calls INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+	id TEXT PRIMARY KEY,
+	actor TEXT NOT NULL,
+	action TEXT NOT NULL,
+	target TEXT NOT NULL,
+	detail TEXT DEFAULT '',
+	prev_hash TEXT NOT NULL,
+	entry_hash TEXT NOT NULL,
+	created_at DATETIME NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(created_at DESC);
 `
-	_, err := s.db.Exec(schema)
-	return err
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	// Safe additive migrations for existing databases
+	alters := []string{
+		`ALTER TABLE waf_rules ADD COLUMN version INTEGER NOT NULL DEFAULT 1`,
+		`ALTER TABLE waf_rules ADD COLUMN expires_at DATETIME`,
+		`ALTER TABLE traffic_events ADD COLUMN matched_field TEXT DEFAULT ''`,
+		`ALTER TABLE traffic_events ADD COLUMN matched_sample TEXT DEFAULT ''`,
+		`ALTER TABLE traffic_events ADD COLUMN rule_version INTEGER DEFAULT 1`,
+	}
+	for _, q := range alters {
+		_, _ = s.db.Exec(q)
+	}
+	return nil
 }
 
 func (s *Store) seedBuiltinRules() error {
@@ -271,16 +301,21 @@ func (s *Store) GetAISettings() (shared.AISettings, error) {
 	raw, err := s.GetSetting("ai_settings")
 	if err != nil || raw == "" {
 		return shared.AISettings{
-			Provider:    "gemini",
-			Model:       "gemini-2.5-flash",
-			AutoHarden:  true,
-			AutoAnalyze: true,
+			Provider:       "gemini",
+			Model:          "gemini-2.5-flash",
+			AutoHarden:     true,
+			AutoAnalyze:    true,
+			AutoEnforceAI:  false,
+			DailyCallLimit: 100,
 		}, err
 	}
 	var cfg shared.AISettings
 	_ = json.Unmarshal([]byte(raw), &cfg)
 	if cfg.Provider == "" {
 		cfg.Provider = "gemini"
+	}
+	if cfg.DailyCallLimit <= 0 {
+		cfg.DailyCallLimit = 100
 	}
 	return cfg, nil
 }
@@ -290,8 +325,102 @@ func (s *Store) SaveAISettings(cfg shared.AISettings) error {
 	if cfg.APIKey == "" || strings.HasPrefix(cfg.APIKey, "***") {
 		cfg.APIKey = existing.APIKey
 	}
+	if cfg.DailyCallLimit <= 0 {
+		cfg.DailyCallLimit = 100
+	}
 	b, _ := json.Marshal(cfg)
 	return s.SetSetting("ai_settings", string(b))
+}
+
+func (s *Store) GetAllowlist() shared.AllowlistConfig {
+	raw, err := s.GetSetting("allowlist")
+	if err != nil || raw == "" {
+		return shared.AllowlistConfig{
+			CIDRs:        []string{"127.0.0.1/32", "::1/128"},
+			PathPrefixes: []string{"/.well-known/acme-challenge/", "/wp-cron.php", "/healthz"},
+		}
+	}
+	var cfg shared.AllowlistConfig
+	_ = json.Unmarshal([]byte(raw), &cfg)
+	return cfg
+}
+
+func (s *Store) SaveAllowlist(cfg shared.AllowlistConfig) error {
+	b, _ := json.Marshal(cfg)
+	return s.SetSetting("allowlist", string(b))
+}
+
+func (s *Store) GetAIDailyCalls() int {
+	day := time.Now().UTC().Format("2006-01-02")
+	var calls int
+	_ = s.db.QueryRow(`SELECT calls FROM ai_usage WHERE day = ?`, day).Scan(&calls)
+	return calls
+}
+
+func (s *Store) TryConsumeAIBudget(limit int) (allowed bool, used int) {
+	if limit <= 0 {
+		limit = 100
+	}
+	day := time.Now().UTC().Format("2006-01-02")
+	_, _ = s.db.Exec(`INSERT OR IGNORE INTO ai_usage(day, calls) VALUES(?, 0)`, day)
+	_ = s.db.QueryRow(`SELECT calls FROM ai_usage WHERE day = ?`, day).Scan(&used)
+	if used >= limit {
+		return false, used
+	}
+	_, _ = s.db.Exec(`UPDATE ai_usage SET calls = calls + 1 WHERE day = ?`, day)
+	return true, used + 1
+}
+
+// Append-only hash-chained audit log
+func (s *Store) RecordAudit(actor, action, target, detail string) {
+	if actor == "" {
+		actor = "admin"
+	}
+	var prevHash string
+	err := s.db.QueryRow(`SELECT entry_hash FROM audit_logs ORDER BY rowid DESC LIMIT 1`).Scan(&prevHash)
+	if err != nil || prevHash == "" {
+		prevHash = strings.Repeat("0", 64)
+	}
+	id := "aud_" + RandomHex(6)
+	now := time.Now().UTC()
+	entryHash := HashString(fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s", id, actor, action, target, detail, prevHash, now.Format(time.RFC3339Nano)))
+	_, _ = s.db.Exec(`
+		INSERT INTO audit_logs(id, actor, action, target, detail, prev_hash, entry_hash, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, actor, action, target, detail, prevHash, entryHash, now,
+	)
+}
+
+func (s *Store) ListAuditLogs(limit int) ([]shared.AuditLogEntry, bool, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 80
+	}
+	// Verify full chain integrity ascending
+	allRows, err := s.db.Query(`SELECT id, actor, action, target, detail, prev_hash, entry_hash, created_at FROM audit_logs ORDER BY rowid ASC`)
+	if err != nil {
+		return nil, false, err
+	}
+	defer allRows.Close()
+	expectedPrev := strings.Repeat("0", 64)
+	chainValid := true
+	var all []shared.AuditLogEntry
+	for allRows.Next() {
+		var e shared.AuditLogEntry
+		if err := allRows.Scan(&e.ID, &e.Actor, &e.Action, &e.Target, &e.Detail, &e.PrevHash, &e.EntryHash, &e.CreatedAt); err == nil {
+			expectedHash := HashString(fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s", e.ID, e.Actor, e.Action, e.Target, e.Detail, expectedPrev, e.CreatedAt.UTC().Format(time.RFC3339Nano)))
+			if e.PrevHash != expectedPrev || e.EntryHash != expectedHash {
+				chainValid = false
+			}
+			expectedPrev = e.EntryHash
+			all = append(all, e)
+		}
+	}
+	// Return newest first up to limit
+	var out []shared.AuditLogEntry
+	for i := len(all) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, all[i])
+	}
+	return out, chainValid, nil
 }
 
 // Agent methods
@@ -667,10 +796,13 @@ func (s *Store) SaveTrafficEvent(ev shared.TrafficEvent) error {
 	if ev.CreatedAt.IsZero() {
 		ev.CreatedAt = time.Now().UTC()
 	}
+	if ev.RuleVersion <= 0 {
+		ev.RuleVersion = 1
+	}
 	_, err := s.db.Exec(`
-		INSERT INTO traffic_events(id, agent_id, source_ip, method, path, query, user_agent, headers_sample, body_sample, category, severity, action, rule_id, rule_name, status_code, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ev.ID, ev.AgentID, ev.SourceIP, ev.Method, ev.Path, ev.Query, ev.UserAgent, ev.HeadersSample, ev.BodySample, ev.Category, ev.Severity, ev.Action, ev.RuleID, ev.RuleName, ev.StatusCode, ev.CreatedAt,
+		INSERT INTO traffic_events(id, agent_id, source_ip, method, path, query, user_agent, headers_sample, body_sample, category, severity, action, rule_id, rule_name, rule_version, matched_field, matched_sample, status_code, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ev.ID, ev.AgentID, ev.SourceIP, ev.Method, ev.Path, ev.Query, ev.UserAgent, ev.HeadersSample, ev.BodySample, ev.Category, ev.Severity, ev.Action, ev.RuleID, ev.RuleName, ev.RuleVersion, ev.MatchedField, ev.MatchedSample, ev.StatusCode, ev.CreatedAt,
 	)
 	if err == nil && ev.RuleID != "" {
 		_, _ = s.db.Exec(`UPDATE waf_rules SET hit_count = hit_count + 1 WHERE id = ?`, ev.RuleID)
@@ -682,7 +814,7 @@ func (s *Store) ListTrafficEvents(agentID, category, action string, limit int) (
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	q := `SELECT t.id, t.agent_id, COALESCE(a.name, t.agent_id), t.source_ip, t.method, t.path, t.query, t.user_agent, t.headers_sample, t.body_sample, t.category, t.severity, t.action, t.rule_id, t.rule_name, t.status_code, t.created_at
+	q := `SELECT t.id, t.agent_id, COALESCE(a.name, t.agent_id), t.source_ip, t.method, t.path, t.query, t.user_agent, t.headers_sample, t.body_sample, t.category, t.severity, t.action, t.rule_id, t.rule_name, t.rule_version, t.matched_field, t.matched_sample, t.status_code, t.created_at
 	      FROM traffic_events t LEFT JOIN agents a ON a.id = t.agent_id WHERE 1=1`
 	var args []any
 	if agentID != "" {
@@ -708,7 +840,7 @@ func (s *Store) ListTrafficEvents(agentID, category, action string, limit int) (
 	var res []shared.TrafficEvent
 	for rows.Next() {
 		var t shared.TrafficEvent
-		if err := rows.Scan(&t.ID, &t.AgentID, &t.AgentName, &t.SourceIP, &t.Method, &t.Path, &t.Query, &t.UserAgent, &t.HeadersSample, &t.BodySample, &t.Category, &t.Severity, &t.Action, &t.RuleID, &t.RuleName, &t.StatusCode, &t.CreatedAt); err == nil {
+		if err := rows.Scan(&t.ID, &t.AgentID, &t.AgentName, &t.SourceIP, &t.Method, &t.Path, &t.Query, &t.UserAgent, &t.HeadersSample, &t.BodySample, &t.Category, &t.Severity, &t.Action, &t.RuleID, &t.RuleName, &t.RuleVersion, &t.MatchedField, &t.MatchedSample, &t.StatusCode, &t.CreatedAt); err == nil {
 			res = append(res, t)
 		}
 	}
@@ -726,6 +858,9 @@ func (s *Store) UpsertRule(r shared.WAFRule) error {
 	if r.AgentID == "" {
 		r.AgentID = "*"
 	}
+	if r.Version <= 0 {
+		r.Version = 1
+	}
 	isRx := 0
 	if r.IsRegex {
 		isRx = 1
@@ -734,27 +869,31 @@ func (s *Store) UpsertRule(r shared.WAFRule) error {
 	if r.Enabled {
 		en = 1
 	}
+	var expVal any
+	if r.ExpiresAt != nil {
+		expVal = r.ExpiresAt.UTC()
+	}
 	_, err := s.db.Exec(`
-		INSERT INTO waf_rules(id, agent_id, name, category, severity, source, target_field, path_prefix, pattern, is_regex, action, enabled, hit_count, reason, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO waf_rules(id, agent_id, name, category, severity, source, target_field, path_prefix, pattern, is_regex, action, enabled, version, hit_count, reason, expires_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name=excluded.name, category=excluded.category, severity=excluded.severity, target_field=excluded.target_field,
 			path_prefix=excluded.path_prefix, pattern=excluded.pattern, is_regex=excluded.is_regex, action=excluded.action,
-			enabled=excluded.enabled, reason=excluded.reason`,
-		r.ID, r.AgentID, r.Name, r.Category, r.Severity, r.Source, r.TargetField, r.PathPrefix, r.Pattern, isRx, r.Action, en, r.HitCount, r.Reason, r.CreatedAt,
+			enabled=excluded.enabled, version=waf_rules.version+1, reason=excluded.reason, expires_at=excluded.expires_at`,
+		r.ID, r.AgentID, r.Name, r.Category, r.Severity, r.Source, r.TargetField, r.PathPrefix, r.Pattern, isRx, r.Action, en, r.Version, r.HitCount, r.Reason, expVal, r.CreatedAt,
 	)
 	return err
 }
 
 func (s *Store) ListRules(agentID string, onlyEnabled bool) ([]shared.WAFRule, error) {
-	q := `SELECT id, agent_id, name, category, severity, source, target_field, path_prefix, pattern, is_regex, action, enabled, hit_count, reason, created_at FROM waf_rules WHERE 1=1`
+	q := `SELECT id, agent_id, name, category, severity, source, target_field, path_prefix, pattern, is_regex, action, enabled, version, hit_count, reason, expires_at, created_at FROM waf_rules WHERE 1=1`
 	var args []any
 	if agentID != "" {
 		q += ` AND (agent_id = '*' OR agent_id = ?)`
 		args = append(args, agentID)
 	}
 	if onlyEnabled {
-		q += ` AND enabled = 1`
+		q += ` AND enabled = 1 AND (expires_at IS NULL OR expires_at > datetime('now'))`
 	}
 	q += ` ORDER BY created_at DESC`
 	rows, err := s.db.Query(q, args...)
@@ -766,9 +905,14 @@ func (s *Store) ListRules(agentID string, onlyEnabled bool) ([]shared.WAFRule, e
 	for rows.Next() {
 		var r shared.WAFRule
 		var isRx, en int
-		if err := rows.Scan(&r.ID, &r.AgentID, &r.Name, &r.Category, &r.Severity, &r.Source, &r.TargetField, &r.PathPrefix, &r.Pattern, &isRx, &r.Action, &en, &r.HitCount, &r.Reason, &r.CreatedAt); err == nil {
+		var exp sql.NullTime
+		if err := rows.Scan(&r.ID, &r.AgentID, &r.Name, &r.Category, &r.Severity, &r.Source, &r.TargetField, &r.PathPrefix, &r.Pattern, &isRx, &r.Action, &en, &r.Version, &r.HitCount, &r.Reason, &exp, &r.CreatedAt); err == nil {
 			r.IsRegex = isRx == 1
 			r.Enabled = en == 1
+			if exp.Valid {
+				t := exp.Time
+				r.ExpiresAt = &t
+			}
 			list = append(list, r)
 		}
 	}
@@ -780,7 +924,17 @@ func (s *Store) ToggleRule(id string, enabled bool) error {
 	if enabled {
 		en = 1
 	}
-	_, err := s.db.Exec(`UPDATE waf_rules SET enabled = ? WHERE id = ?`, en, id)
+	_, err := s.db.Exec(`UPDATE waf_rules SET enabled = ?, version = version + 1 WHERE id = ?`, en, id)
+	return err
+}
+
+func (s *Store) PromoteRule(id string) error {
+	_, err := s.db.Exec(`UPDATE waf_rules SET action = 'block', enabled = 1, version = version + 1 WHERE id = ?`, id)
+	return err
+}
+
+func (s *Store) DemoteRuleToShadow(id string) error {
+	_, err := s.db.Exec(`UPDATE waf_rules SET action = 'shadow', version = version + 1 WHERE id = ?`, id)
 	return err
 }
 
@@ -789,13 +943,25 @@ func (s *Store) DeleteRule(id string) error {
 	return err
 }
 
-func (s *Store) RulesHashForAgent(agentID string) (string, []shared.WAFRule, error) {
+func (s *Store) RulesHashForAgent(agentID string) (string, []shared.WAFRule, shared.AllowlistConfig, error) {
 	rules, err := s.ListRules(agentID, true)
 	if err != nil {
-		return "", nil, err
+		return "", nil, shared.AllowlistConfig{}, err
 	}
-	b, _ := json.Marshal(rules)
-	return HashString(string(b))[:16], rules, nil
+	aiCfg, _ := s.GetAISettings()
+	if aiCfg.KillSwitch {
+		for i := range rules {
+			if rules[i].Source == "ai_self_hardening" {
+				rules[i].Action = "shadow"
+			}
+		}
+	}
+	allow := s.GetAllowlist()
+	b, _ := json.Marshal(struct {
+		R []shared.WAFRule       `json:"r"`
+		A shared.AllowlistConfig `json:"a"`
+	}{R: rules, A: allow})
+	return HashString(string(b))[:16], rules, allow, nil
 }
 
 // Bypass Incidents

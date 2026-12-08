@@ -334,3 +334,125 @@ func TestMasterAutoTriageCacheAndHashReAlert(t *testing.T) {
 		t.Fatalf("expected tampered hash_v2 to re-open with MALICIOUS verdict, got: %+v", items)
 	}
 }
+
+func TestProductionGuardrailsBudgetKillSwitchAndAuditChain(t *testing.T) {
+	// 1. ValidateGeneratedRule rejects overbroad or clean-corpus-matching rules
+	inc := shared.BypassIncident{
+		AgentID: "agt_1", TriggerType: "response_leak", Method: "POST",
+		Path: "/api/comment", Query: "", BodySample: "msg=EXPLOIT_PAYLOAD_99",
+	}
+	badOverbroad := shared.WAFRule{Pattern: "heartbeat", TargetField: "any", IsRegex: false}
+	if ok, _ := ValidateGeneratedRule(badOverbroad, inc); ok {
+		t.Fatal("expected rule matching clean corpus 'heartbeat' to be rejected")
+	}
+	goodRule := shared.WAFRule{Pattern: "EXPLOIT_PAYLOAD_99", TargetField: "body", PathPrefix: "/api/comment", IsRegex: false}
+	if ok, reason := ValidateGeneratedRule(goodRule, inc); !ok {
+		t.Fatalf("expected valid scoped rule to pass guardrail, got rejection: %s", reason)
+	}
+
+	// 2. Budget + Semantic Cache + Shadow Default + Kill Switch + Audit Log Chain
+	tmp := t.TempDir()
+	store, err := NewStore(filepath.Join(tmp, "prod.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	_ = store.SetSetting("admin_pass_hash", HashString("secret123"))
+
+	var aiCalls int32
+	mockAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&aiCalls, 1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"summary\":\"Patch bypass\",\"rule_name\":\"Block Bypass\",\"category\":\"xss\",\"severity\":\"high\",\"target_field\":\"query\",\"path_prefix\":\"/search\",\"pattern\":\"BYPASS_TOK_1\",\"is_regex\":false,\"reason\":\"blocks payload\"}"}}]}`))
+	}))
+	defer mockAI.Close()
+
+	_ = store.SaveAISettings(shared.AISettings{
+		Provider:       "custom",
+		APIKey:         "test-key",
+		BaseURL:        mockAI.URL,
+		Model:          "gpt-4o-mini",
+		AutoHarden:     true,
+		AutoEnforceAI:  false, // Shadow mode by default!
+		DailyCallLimit: 1,
+	})
+
+	bundle, _ := store.CreateAgent(CreateAgentParams{Name: "prod-web", Mode: "auto"})
+	srv, err := NewServer(store, NewAIEngine(), waffer.WebFS, tmp, "sec", "http://localhost:9090")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Router())
+	defer ts.Close()
+
+	postInc := func(path, query string) map[string]any {
+		b, _ := json.Marshal(shared.BypassIncident{
+			AgentID: bundle.Agent.ID, TriggerType: "reflected_payload",
+			SourceIP: "203.0.113.10", Method: "GET", Path: path, Query: query, ResponseStatus: 200,
+		})
+		req, _ := http.NewRequest("POST", ts.URL+"/api/agent/incidents", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+bundle.AgentToken)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatalf("post incident failed: %v %v", err, resp)
+		}
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		_ = resp.Body.Close()
+		return out
+	}
+
+	// Incident 1 consumes the 1/1 daily budget and produces a SHADOW rule
+	r1 := postInc("/search", "q=BYPASS_TOK_1")
+	ruleObj := r1["rule"].(map[string]any)
+	if ruleObj["action"] != "shadow" {
+		t.Fatalf("expected AI rule to start in shadow mode, got %v", ruleObj["action"])
+	}
+
+	// Incident 2 (same signature) hits semantic_cache -> 0 extra LLM calls
+	r2 := postInc("/search", "q=BYPASS_TOK_1")
+	if r2["engine_used"] != "semantic_cache" {
+		t.Fatalf("expected semantic_cache, got %v", r2["engine_used"])
+	}
+
+	// Incident 3 (new path) hits daily budget limit -> deterministic fallback
+	r3 := postInc("/other", "q=BYPASS_TOK_2")
+	if r3["engine_used"] != "fallback:daily_budget_exhausted" || atomic.LoadInt32(&aiCalls) != 1 {
+		t.Fatalf("expected fallback:daily_budget_exhausted with 1 total AI call, got engine=%v calls=%d", r3["engine_used"], aiCalls)
+	}
+
+	// Promote rule -> verify Kill Switch forces it back to shadow in RulesHashForAgent
+	ruleID := ruleObj["id"].(string)
+	_ = store.PromoteRule(ruleID)
+	store.RecordAudit("admin", "PROMOTE_RULE", ruleID, "test")
+
+	loginRes, _ := http.Post(ts.URL+"/api/auth/login", "application/json", strings.NewReader(`{"password":"secret123"}`))
+	cookies := loginRes.Cookies()
+	_ = loginRes.Body.Close()
+
+	reqKS, _ := http.NewRequest("POST", ts.URL+"/api/hardening/kill-switch", strings.NewReader(`{"paused":true}`))
+	reqKS.Header.Set("Content-Type", "application/json")
+	for _, c := range cookies {
+		reqKS.AddCookie(c)
+	}
+	resKS, err := http.DefaultClient.Do(reqKS)
+	if err != nil || resKS.StatusCode != 200 {
+		t.Fatalf("kill-switch failed: %v %v", err, resKS)
+	}
+	_ = resKS.Body.Close()
+
+	_, syncedRules, _, _ := store.RulesHashForAgent(bundle.Agent.ID)
+	for _, sr := range syncedRules {
+		if sr.ID == ruleID && sr.Action != "shadow" {
+			t.Fatalf("expected kill-switch to downgrade %s to shadow, got %s", ruleID, sr.Action)
+		}
+	}
+
+	// Verify append-only hash-chained audit log integrity
+	logs, valid, err := store.ListAuditLogs(50)
+	if err != nil || !valid || len(logs) < 2 {
+		t.Fatalf("expected valid audit chain with >=2 entries, got valid=%v len=%d err=%v", valid, len(logs), err)
+	}
+}

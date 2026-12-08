@@ -743,9 +743,9 @@ async function loadTraffic() {
       <td><strong>${esc(t.agent_name)}</strong><div class="small muted">${fmtTime(t.created_at)}</div></td>
       <td><code>${esc(t.source_ip)}</code></td>
       <td><code class="code-inline" title="${esc(t.method + ' ' + t.path + (t.query ? '?' + t.query : ''))}">${esc(t.method)} ${esc(t.path)}${t.query ? '?' + esc(t.query) : ''}</code></td>
-      <td><span class="pill pill-${esc(t.severity)}">${esc(t.category)}</span><div class="small muted" style="margin-top:4px">${esc(t.rule_name)}</div></td>
+      <td><span class="pill pill-${esc(t.severity)}">${esc(t.category)}</span><div class="small muted" style="margin-top:4px">${esc(t.rule_name)} ${t.rule_version ? 'v' + t.rule_version : ''} ${t.matched_field ? '&bull; ' + esc(t.matched_field) : ''}</div></td>
       <td><span class="pill pill-${esc(t.action)}">${esc(t.action)}</span></td>
-      <td class="num">${t.action === 'monitored'
+      <td class="num">${(t.action === 'monitored' || t.action === 'shadow')
         ? `<button class="btn btn-ghost small" onclick="hardenTraffic('${esc(t.id)}')">${ICONS.shield}<span>AI Harden</span></button>`
         : `<span class="muted small" style="display:inline-flex;align-items:center;gap:4px">${ICONS.check}Protected</span>`}</td>
     </tr>
@@ -766,7 +766,18 @@ $('btn-open-rule-modal').onclick = () => $('modal-rule').classList.remove('hidde
 $('btn-close-rule-modal').onclick = () => $('modal-rule').classList.add('hidden');
 
 async function loadHardening() {
-  const [incData, rulesData] = await Promise.all([api('/api/incidents'), api('/api/rules')]);
+  const [incData, rulesData, auditData, setData] = await Promise.all([
+    api('/api/incidents'),
+    api('/api/rules'),
+    api('/api/audit'),
+    api('/api/settings'),
+  ]);
+  const ks = !!(setData.ai && setData.ai.kill_switch);
+  const ksBtn = $('btn-kill-switch');
+  ksBtn.dataset.paused = ks ? '1' : '0';
+  ksBtn.textContent = ks ? 'Resume AI Rules (Kill Switch ON)' : 'Pause All AI Rules';
+  ksBtn.className = ks ? 'btn btn-ok small' : 'btn btn-warn small';
+
   const incBox = $('incidents-list');
   const incs = incData.incidents || [];
   incBox.innerHTML = incs.length ? incs.map((i) => `
@@ -785,18 +796,26 @@ async function loadHardening() {
   const rules = rulesData.rules || [];
   tb.innerHTML = rules.map((r) => `
     <tr>
-      <td><strong>${esc(r.name)}</strong><div class="small muted">${esc(r.reason)}</div></td>
+      <td><strong>${esc(r.name)}</strong> <span class="small muted">v${r.version || 1}</span><div class="small muted">${esc(r.reason)}${r.expires_at ? ' &bull; TTL ' + fmtTime(r.expires_at) : ''}</div></td>
       <td class="small">${esc(r.agent_id)} ${r.path_prefix ? '(' + esc(r.path_prefix) + ')' : ''}</td>
       <td><span class="pill ${r.source === 'ai_self_hardening' ? 'pill-active' : 'pill-info'}">${esc(r.source)}</span></td>
       <td class="small"><code class="code-inline" title="${esc(r.pattern)}">${esc(r.target_field)}: ${esc(r.pattern)}</code></td>
       <td class="num">${r.hit_count}</td>
       <td>
-        ${r.enabled
-          ? '<span class="pill pill-active">ACTIVE</span>'
-          : '<span class="pill pill-disabled">DISABLED</span>'}
+        <div class="btn-row">
+          ${r.enabled
+            ? '<span class="pill pill-active">ACTIVE</span>'
+            : '<span class="pill pill-disabled">DISABLED</span>'}
+          ${r.action === 'shadow'
+            ? '<span class="pill pill-shadow">SHADOW</span>'
+            : '<span class="pill pill-info">BLOCK</span>'}
+        </div>
       </td>
       <td class="num">
         <div class="btn-row" style="justify-content:flex-end">
+          ${r.action === 'shadow'
+            ? `<button class="btn btn-primary small" title="Promote to Block" onclick="promoteRule('${esc(r.id)}')">${ICONS.shield}<span>Promote</span></button>`
+            : (r.source === 'ai_self_hardening' ? `<button class="btn btn-ghost small" title="Move to Shadow" onclick="demoteRule('${esc(r.id)}')">Shadow</button>` : '')}
           ${r.enabled
             ? `<button class="btn btn-warn small" title="Disable Rule" onclick="toggleRule('${esc(r.id)}', false)">${ICONS.power}<span>Disable</span></button>`
             : `<button class="btn btn-ok small" title="Enable Rule" onclick="toggleRule('${esc(r.id)}', true)">${ICONS.play}<span>Enable</span></button>`}
@@ -807,7 +826,41 @@ async function loadHardening() {
       </td>
     </tr>
   `).join('');
+
+  const audBadge = $('audit-chain-badge');
+  audBadge.textContent = auditData.chain_valid ? 'CHAIN VERIFIED' : 'CHAIN TAMPERED';
+  audBadge.className = auditData.chain_valid ? 'pill pill-active' : 'pill pill-critical';
+  const audTb = $('audit-table');
+  const logs = auditData.logs || [];
+  audTb.innerHTML = logs.length ? logs.slice(0, 30).map((l) => `
+    <tr>
+      <td class="small muted">${fmtTime(l.created_at)}</td>
+      <td class="small">${esc(l.actor)}</td>
+      <td><span class="pill pill-info">${esc(l.action)}</span></td>
+      <td><code>${esc(l.target)}</code></td>
+      <td class="small muted">${esc(l.detail || '-')}</td>
+    </tr>
+  `).join('') : '<tr><td colspan="5" class="muted">No audit entries yet.</td></tr>';
 }
+
+$('btn-kill-switch').onclick = async () => {
+  const currentlyPaused = $('btn-kill-switch').dataset.paused === '1';
+  await api('/api/hardening/kill-switch', { method: 'POST', body: JSON.stringify({ paused: !currentlyPaused }) });
+  toast('Kill Switch Updated', !currentlyPaused ? 'All AI rules moved to safe SHADOW mode.' : 'AI rules enforcement restored.', 'info');
+  loadHardening();
+};
+
+window.promoteRule = async (id) => {
+  await api(`/api/rules/${id}/promote`, { method: 'POST' });
+  toast('Rule Promoted', 'Rule is now enforcing 403 block.', 'info');
+  loadHardening();
+};
+
+window.demoteRule = async (id) => {
+  await api(`/api/rules/${id}/demote`, { method: 'POST' });
+  toast('Moved to Shadow', 'Rule now logs would-block events without blocking.', 'info');
+  loadHardening();
+};
 
 $('btn-add-rule').onclick = async () => {
   await api('/api/rules', {
@@ -845,27 +898,38 @@ window.deleteRule = async (id) => {
 async function loadSettings() {
   const s = await api('/api/settings');
   $('set-puburl').value = s.public_url || '';
+  const allow = s.allowlist || { cidrs: [], path_prefixes: [] };
+  $('set-allow-cidrs').value = (allow.cidrs || []).join(', ');
+  $('set-allow-paths').value = (allow.path_prefixes || []).join(', ');
   $('set-provider').value = s.ai.provider || 'gemini';
   $('set-model').value = s.ai.model || '';
   $('set-baseurl').value = s.ai.base_url || '';
   $('set-apikey').value = '';
+  $('set-budget').value = s.ai.daily_call_limit || 100;
+  $('ai-usage-label').textContent = `(Used today: ${s.ai.calls_today || 0} / ${s.ai.daily_call_limit || 100})`;
   $('set-autoharden').checked = !!s.ai.auto_harden;
+  $('set-autoenforce').checked = !!s.ai.auto_enforce_ai;
   $('key-status').textContent = s.ai.has_key ? `(Saved: ${s.ai.masked_key})` : '(Not configured)';
 }
 
 $('btn-save-settings').onclick = async () => {
   try {
+    const cidrs = $('set-allow-cidrs').value.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+    const paths = $('set-allow-paths').value.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
     await api('/api/settings', {
       method: 'PUT',
       body: JSON.stringify({
         public_url: $('set-puburl').value.trim(),
+        allowlist: { cidrs, path_prefixes: paths },
         ai: {
           provider: $('set-provider').value,
           model: $('set-model').value.trim(),
           base_url: $('set-baseurl').value.trim(),
           api_key: $('set-apikey').value.trim(),
+          daily_call_limit: parseInt($('set-budget').value || '100', 10),
           auto_harden: $('set-autoharden').checked,
           auto_analyze: true,
+          auto_enforce_ai: $('set-autoenforce').checked,
         },
       }),
     });
