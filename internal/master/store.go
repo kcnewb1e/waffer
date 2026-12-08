@@ -386,7 +386,7 @@ func (s *Store) GetAllowlist() shared.AllowlistConfig {
 	raw, err := s.GetSetting("allowlist")
 	if err != nil || raw == "" {
 		return shared.AllowlistConfig{
-			CIDRs:        []string{"127.0.0.1/32", "::1/128"},
+			CIDRs:        []string{},
 			PathPrefixes: []string{"/.well-known/acme-challenge/", "/wp-cron.php", "/healthz"},
 		}
 	}

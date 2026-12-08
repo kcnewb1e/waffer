@@ -569,3 +569,16 @@ func TestBuiltinPayloadsAllTheThingsRules(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultAllowlistDoesNotBypassLocalhost(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow := store.GetAllowlist()
+	for _, cidr := range allow.CIDRs {
+		if strings.Contains(cidr, "127.0.0.1") || strings.Contains(cidr, "::1") {
+			t.Fatalf("default allowlist must not bypass localhost (%q)", cidr)
+		}
+	}
+}
