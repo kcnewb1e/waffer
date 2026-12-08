@@ -344,10 +344,10 @@ async function loadAgentsView() {
       </div>
       <div class="agent-foot">
         <div class="btn-row">
-          <button class="btn btn-primary small" onclick="openAgentDetail('${esc(a.id)}')">${ICONS.terminal}<span>Details</span></button>
-          <button class="btn btn-ghost small" onclick="triggerScan('${esc(a.id)}')">${ICONS.scan}<span>Scan</span></button>
+          <button class="btn btn-primary small" data-tip="Inspect coverage, mode settings, and installers" onclick="openAgentDetail('${esc(a.id)}')">${ICONS.terminal}<span>Details</span></button>
+          <button class="btn btn-ghost small" data-tip="Trigger full file & API scan now" onclick="triggerScan('${esc(a.id)}')">${ICONS.scan}<span>Scan</span></button>
         </div>
-        <button class="btn btn-danger small" title="Remove Agent" onclick="deleteAgent('${esc(a.id)}')">${ICONS.trash}</button>
+        <button class="btn btn-danger small" data-tip="Remove agent and delete its telemetry" onclick="deleteAgent('${esc(a.id)}')">${ICONS.trash}</button>
       </div>
     </div>
   `).join('');
@@ -433,20 +433,20 @@ window.openAgentDetail = async (id) => {
         </div>
       </div>
       <div class="btn-row">
-        <button class="btn btn-primary small" onclick="saveAgentConfig('${esc(a.id)}')">${ICONS.check}<span>Save Changes</span></button>
+        <button class="btn btn-primary small" data-tip="Apply mode and path changes to agent" onclick="saveAgentConfig('${esc(a.id)}')">${ICONS.check}<span>Save Changes</span></button>
       </div>
     </div>
     <div class="installer-box">
       <div class="installer-title">Linux Installer</div>
       <code>${esc(inst.linux_cmd)}</code>
-      <button class="btn btn-ghost small" onclick="copyText('${esc(inst.linux_cmd)}')">${ICONS.copy}<span>Copy Linux Command</span></button>
+      <button class="btn btn-ghost small" data-tip="Copy one-line Linux installer to clipboard" onclick="copyText('${esc(inst.linux_cmd)}')">${ICONS.copy}<span>Copy Linux Command</span></button>
     </div>
     <div class="installer-box">
       <div class="installer-title">Windows Installer</div>
       <code>${esc(inst.windows_cmd)}</code>
       <div class="btn-row">
-        <button class="btn btn-ghost small" onclick="copyText('${esc(inst.windows_cmd)}')">${ICONS.copy}<span>Copy PowerShell</span></button>
-        <a class="btn btn-primary small" href="${esc(inst.windows_bat_url)}" download>Download .bat</a>
+        <button class="btn btn-ghost small" data-tip="Copy PowerShell installer to clipboard" onclick="copyText('${esc(inst.windows_cmd)}')">${ICONS.copy}<span>Copy PowerShell</span></button>
+        <a class="btn btn-primary small" href="${esc(inst.windows_bat_url)}" download data-tip="Download 1-click elevated Windows .bat installer">Download .bat</a>
       </div>
     </div>
     <div class="installer-box">
@@ -592,9 +592,9 @@ function renderFindingsList() {
           ${f.ai_analysis ? `<div class="finding-ai"><strong>AI:</strong> ${esc(f.ai_analysis)}</div>` : ''}
         </div>
         <div class="finding-actions">
-          <button class="btn btn-ghost small" title="Inspect" onclick="inspectFinding('${esc(f.id)}')">${ICONS.eye}</button>
-          <button class="btn btn-ghost small" title="AI Verify" onclick="analyzeFinding('${esc(f.id)}')">${ICONS.spark}<span>AI</span></button>
-          <button class="btn btn-primary small" title="Resolve" onclick="setFindingStatus('${esc(f.id)}','resolved')">${ICONS.check}</button>
+          <button class="btn btn-ghost small" data-tip="View full file path, hash, and code context" onclick="inspectFinding('${esc(f.id)}')">${ICONS.eye}</button>
+          <button class="btn btn-ghost small" data-tip="Verify snippet with external AI" onclick="analyzeFinding('${esc(f.id)}')">${ICONS.spark}<span>AI</span></button>
+          <button class="btn btn-primary small" data-tip="Mark finding as resolved" onclick="setFindingStatus('${esc(f.id)}','resolved')">${ICONS.check}</button>
         </div>
       </div>
     `;
@@ -694,9 +694,9 @@ window.inspectFinding = (id) => {
     </div>
     ${f.ai_analysis ? `<div class="finding-ai"><strong>AI Assessment:</strong><br/>${esc(f.ai_analysis)}</div>` : ''}
     <div class="btn-row">
-      <button class="btn btn-ghost small" onclick="analyzeFinding('${esc(f.id)}', true)">${ICONS.spark}<span>AI Verify</span></button>
-      <button class="btn btn-primary small" onclick="setFindingStatus('${esc(f.id)}','resolved', true)">${ICONS.check}<span>Resolve</span></button>
-      <button class="btn btn-ghost small" onclick="setFindingStatus('${esc(f.id)}','false_positive', true)">False Positive</button>
+      <button class="btn btn-ghost small" data-tip="Verify snippet with external AI" onclick="analyzeFinding('${esc(f.id)}', true)">${ICONS.spark}<span>AI Verify</span></button>
+      <button class="btn btn-primary small" data-tip="Mark finding as resolved" onclick="setFindingStatus('${esc(f.id)}','resolved', true)">${ICONS.check}<span>Resolve</span></button>
+      <button class="btn btn-ghost small" data-tip="Suppress finding unless file hash changes" onclick="setFindingStatus('${esc(f.id)}','false_positive', true)">False Positive</button>
     </div>
   `;
   $('modal-finding').classList.remove('hidden');
@@ -746,7 +746,7 @@ async function loadTraffic() {
       <td><span class="pill pill-${esc(t.severity)}">${esc(t.category)}</span><div class="small muted" style="margin-top:4px">${esc(t.rule_name)} ${t.rule_version ? 'v' + t.rule_version : ''} ${t.matched_field ? '&bull; ' + esc(t.matched_field) : ''}</div></td>
       <td><span class="pill pill-${esc(t.action)}">${esc(t.action)}</span></td>
       <td class="num">${(t.action === 'monitored' || t.action === 'shadow')
-        ? `<button class="btn btn-ghost small" onclick="hardenTraffic('${esc(t.id)}')">${ICONS.shield}<span>AI Harden</span></button>`
+        ? `<button class="btn btn-ghost small" data-tip="Generate a blocking rule from this request via AI" onclick="hardenTraffic('${esc(t.id)}')">${ICONS.shield}<span>AI Harden</span></button>`
         : `<span class="muted small" style="display:inline-flex;align-items:center;gap:4px">${ICONS.check}Protected</span>`}</td>
     </tr>
   `).join('');
@@ -776,6 +776,7 @@ async function loadHardening() {
   const ksBtn = $('btn-kill-switch');
   ksBtn.dataset.paused = ks ? '1' : '0';
   ksBtn.textContent = ks ? 'Resume AI Rules (Kill Switch ON)' : 'Pause All AI Rules';
+  ksBtn.dataset.tip = ks ? 'Restore AI rules to enforced blocking mode' : 'Emergency switch: downgrade all AI rules to shadow mode';
   ksBtn.className = ks ? 'btn btn-ok small' : 'btn btn-warn small';
 
   const incBox = $('incidents-list');
@@ -814,13 +815,13 @@ async function loadHardening() {
       <td class="num">
         <div class="btn-row" style="justify-content:flex-end">
           ${r.action === 'shadow'
-            ? `<button class="btn btn-primary small" title="Promote to Block" onclick="promoteRule('${esc(r.id)}')">${ICONS.shield}<span>Promote</span></button>`
-            : (r.source === 'ai_self_hardening' ? `<button class="btn btn-ghost small" title="Move to Shadow" onclick="demoteRule('${esc(r.id)}')">Shadow</button>` : '')}
+            ? `<button class="btn btn-primary small" data-tip="Promote shadow rule to active 403 blocking" onclick="promoteRule('${esc(r.id)}')">${ICONS.shield}<span>Promote</span></button>`
+            : (r.source === 'ai_self_hardening' ? `<button class="btn btn-ghost small" data-tip="Downgrade rule to non-blocking shadow mode" onclick="demoteRule('${esc(r.id)}')">Shadow</button>` : '')}
           ${r.enabled
-            ? `<button class="btn btn-warn small" title="Disable Rule" onclick="toggleRule('${esc(r.id)}', false)">${ICONS.power}<span>Disable</span></button>`
-            : `<button class="btn btn-ok small" title="Enable Rule" onclick="toggleRule('${esc(r.id)}', true)">${ICONS.play}<span>Enable</span></button>`}
+            ? `<button class="btn btn-warn small" data-tip="Temporarily disable this rule" onclick="toggleRule('${esc(r.id)}', false)">${ICONS.power}<span>Disable</span></button>`
+            : `<button class="btn btn-ok small" data-tip="Re-enable this disabled rule" onclick="toggleRule('${esc(r.id)}', true)">${ICONS.play}<span>Enable</span></button>`}
           ${r.source !== 'builtin'
-            ? `<button class="btn btn-danger small" title="Delete Rule" onclick="deleteRule('${esc(r.id)}')">${ICONS.trash}</button>`
+            ? `<button class="btn btn-danger small" data-tip="Permanently delete this rule" onclick="deleteRule('${esc(r.id)}')">${ICONS.trash}</button>`
             : ''}
         </div>
       </td>
@@ -1011,5 +1012,43 @@ function connectSSE() {
   });
   state.sse = es;
 }
+
+// Floating hover tooltips (avoids overflow clipping in tables/modals)
+(function initTooltips() {
+  const tip = $('waffer-tip');
+  let activeEl = null;
+
+  function showTip(el) {
+    const text = el.getAttribute('data-tip');
+    if (!text) return;
+    activeEl = el;
+    tip.textContent = text;
+    tip.classList.remove('hidden');
+    const r = el.getBoundingClientRect();
+    const tr = tip.getBoundingClientRect();
+    let top = r.top - tr.height - 8;
+    if (top < 8) top = r.bottom + 8;
+    let left = r.left + r.width / 2 - tr.width / 2;
+    left = Math.max(10, Math.min(window.innerWidth - tr.width - 10, left));
+    tip.style.top = `${Math.round(top)}px`;
+    tip.style.left = `${Math.round(left)}px`;
+  }
+
+  function hideTip() {
+    activeEl = null;
+    tip.classList.add('hidden');
+  }
+
+  document.addEventListener('mouseover', (e) => {
+    const target = e.target.closest('[data-tip]');
+    if (target) showTip(target);
+    else if (activeEl) hideTip();
+  });
+  document.addEventListener('mouseout', (e) => {
+    if (activeEl && (!e.relatedTarget || !activeEl.contains(e.relatedTarget))) hideTip();
+  });
+  document.addEventListener('click', hideTip);
+  window.addEventListener('scroll', hideTip, true);
+})();
 
 checkAuth();

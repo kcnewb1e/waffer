@@ -55,27 +55,27 @@
       </div>
 
       <nav class="nav-list">
-        <button class="nav-item active" data-view="overview">
+        <button class="nav-item active" data-view="overview" data-tip="Fleet KPIs, threat timeline, and vector breakdown">
           <svg class="ico" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 16v-5"/><path d="M12 16V8"/><path d="M17 16v-3"/></svg>
           <span>Overview</span>
         </button>
-        <button class="nav-item" data-view="agents">
+        <button class="nav-item" data-view="agents" data-tip="Manage agents, protection modes, and installers">
           <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><circle cx="6" cy="6.5" r="1"/><circle cx="6" cy="17.5" r="1"/></svg>
           <span>Agents</span>
         </button>
-        <button class="nav-item" data-view="findings">
+        <button class="nav-item" data-view="findings" data-tip="Review and triage malware, webshells, and injections">
           <svg class="ico" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           <span>Findings</span>
         </button>
-        <button class="nav-item" data-view="traffic">
+        <button class="nav-item" data-view="traffic" data-tip="Inspect blocked, shadow, and monitored requests">
           <svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>Traffic</span>
         </button>
-        <button class="nav-item" data-view="hardening">
+        <button class="nav-item" data-view="hardening" data-tip="AI patches, active WAF rulesets, and audit log">
           <svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
           <span>Hardening &amp; Rules</span>
         </button>
-        <button class="nav-item" data-view="settings">
+        <button class="nav-item" data-view="settings" data-tip="Master URL, allowlist gate, and external AI budget">
           <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>Settings</span>
         </button>
@@ -83,7 +83,7 @@
 
       <div class="sidebar-footer">
         <div class="live-pill"><span class="dot pulse"></span> Live Stream</div>
-        <button class="btn btn-icon-ghost" id="btn-logout" title="Sign Out">
+        <button class="btn btn-icon-ghost" id="btn-logout" data-tip="Sign out of Master Console">
           <svg class="ico" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
         </button>
       </div>
@@ -97,19 +97,19 @@
             <p class="muted small" id="page-subtitle">Real-time fleet telemetry, malware detection, and autonomous hardening.</p>
           </div>
           <div class="topbar-actions">
-            <button class="btn btn-primary" id="btn-open-add-agent">
+            <button class="btn btn-primary" id="btn-open-add-agent" data-tip="Provision a new agent with unique installers">
               <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               <span>Add Agent</span>
             </button>
             <div class="notif-wrap">
-              <button class="btn btn-ghost" id="btn-notif" title="Notifications">
+              <button class="btn btn-ghost" id="btn-notif" data-tip="View real-time security alerts">
                 <svg class="ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
                 <span id="notif-badge" class="badge hidden">0</span>
               </button>
               <div id="notif-dropdown" class="notif-dropdown hidden">
                 <div class="notif-header">
                   <strong>Notifications</strong>
-                  <button class="btn-link" id="btn-clear-notif">Mark read</button>
+                  <button class="btn-link" id="btn-clear-notif" data-tip="Clear unread notification badge">Mark read</button>
                 </div>
                 <div id="notif-list" class="notif-list"></div>
               </div>
@@ -125,10 +125,10 @@
           <section id="view-overview" class="view">
             <div class="toolbar">
               <div class="segmented" id="granularity-tabs">
-                <button class="seg-btn" data-g="hour">24H Hourly</button>
-                <button class="seg-btn active" data-g="day">30D Daily</button>
-                <button class="seg-btn" data-g="month">12M Monthly</button>
-                <button class="seg-btn" data-g="year">5Y Yearly</button>
+                <button class="seg-btn" data-g="hour" data-tip="Aggregate telemetry by hour (last 24h)">24H Hourly</button>
+                <button class="seg-btn active" data-g="day" data-tip="Aggregate telemetry by day (last 30d)">30D Daily</button>
+                <button class="seg-btn" data-g="month" data-tip="Aggregate telemetry by month (last 12m)">12M Monthly</button>
+                <button class="seg-btn" data-g="year" data-tip="Aggregate telemetry by year (last 5y)">5Y Yearly</button>
               </div>
               <select id="overview-agent-filter" class="select-sm">
                 <option value="">All Agents</option>
@@ -256,19 +256,19 @@
               </label>
               <div id="findings-bulk-actions" class="bulk-actions hidden">
                 <span id="findings-selected-count" class="bulk-count">0 selected</span>
-                <button class="btn btn-ghost small" id="btn-bulk-ai">
+                <button class="btn btn-ghost small" id="btn-bulk-ai" data-tip="Verify selected findings via external AI (deduped)">
                   <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
                   <span>AI Verify</span>
                 </button>
-                <button class="btn btn-primary small" id="btn-bulk-resolve">
+                <button class="btn btn-primary small" id="btn-bulk-resolve" data-tip="Mark selected findings as resolved">
                   <svg class="ico" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
                   <span>Resolve</span>
                 </button>
-                <button class="btn btn-ghost small" id="btn-bulk-fp">
+                <button class="btn btn-ghost small" id="btn-bulk-fp" data-tip="Suppress items unless file hash changes">
                   <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
                   <span>False Positive</span>
                 </button>
-                <button class="btn-link" id="btn-bulk-clear">Clear</button>
+                <button class="btn-link" id="btn-bulk-clear" data-tip="Clear current selection">Clear</button>
               </div>
             </div>
 
@@ -327,8 +327,8 @@
                   <p class="muted small" style="margin:4px 0 0">All builtin and AI-generated rules are active by default. Disable any rule below if a false positive occurs.</p>
                 </div>
                 <div class="btn-row">
-                  <button class="btn btn-warn small" id="btn-kill-switch">Pause All AI Rules</button>
-                  <button class="btn btn-primary small" id="btn-open-rule-modal">
+                  <button class="btn btn-warn small" id="btn-kill-switch" data-tip="Emergency switch: downgrade all AI rules to shadow mode">Pause All AI Rules</button>
+                  <button class="btn btn-primary small" id="btn-open-rule-modal" data-tip="Create a custom regex or substring blocking rule">
                     <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                     <span>New Custom Rule</span>
                   </button>
@@ -440,8 +440,8 @@
                   <label class="check-row"><input type="checkbox" id="set-autoenforce" /> Auto-enforce new AI rules immediately (uncheck for safe Shadow mode first)</label>
 
                   <div class="btn-row" style="margin-top:6px">
-                    <button class="btn btn-primary" id="btn-save-settings">Save Settings</button>
-                    <button class="btn btn-ghost" id="btn-test-ai">
+                    <button class="btn btn-primary" id="btn-save-settings" data-tip="Save endpoint, allowlist, budget, and AI settings">Save Settings</button>
+                    <button class="btn btn-ghost" id="btn-test-ai" data-tip="Verify external AI API key and model reachability">
                       <svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                       <span>Test AI Connection</span>
                     </button>
@@ -491,7 +491,7 @@
           <label>Webroot / API Paths (Optional - auto-detected if empty)</label>
           <input id="ag-paths" value="" placeholder="Leave blank for auto-discovery or enter /var/www/site" />
         </div>
-        <button class="btn btn-primary" id="btn-submit-agent" style="margin-top:6px">Create Agent &amp; Generate Installer</button>
+        <button class="btn btn-primary" id="btn-submit-agent" style="margin-top:6px" data-tip="Provision agent token and generate OS installers">Create Agent &amp; Generate Installer</button>
       </div>
 
       <div id="agent-install-result" class="hidden form-stack">
@@ -499,14 +499,14 @@
         <div class="installer-box">
           <div class="installer-title">Linux (One-Line Command)</div>
           <code id="inst-linux-cmd"></code>
-          <button class="btn btn-ghost small copy-btn" data-copy="inst-linux-cmd">Copy Linux Command</button>
+          <button class="btn btn-ghost small copy-btn" data-copy="inst-linux-cmd" data-tip="Copy one-line Linux installer to clipboard">Copy Linux Command</button>
         </div>
         <div class="installer-box">
           <div class="installer-title">Windows (PowerShell / 1-Click .bat)</div>
           <code id="inst-win-cmd"></code>
           <div class="btn-row">
-            <button class="btn btn-ghost small copy-btn" data-copy="inst-win-cmd">Copy PowerShell</button>
-            <a id="inst-win-bat" class="btn btn-primary small" href="#" download>Download .bat</a>
+            <button class="btn btn-ghost small copy-btn" data-copy="inst-win-cmd" data-tip="Copy PowerShell installer to clipboard">Copy PowerShell</button>
+            <a id="inst-win-bat" class="btn btn-primary small" href="#" download data-tip="Download 1-click elevated Windows .bat installer">Download .bat</a>
           </div>
         </div>
       </div>
@@ -549,7 +549,7 @@
           <label>Regex / Substring Pattern</label>
           <input id="rule-pattern" placeholder="e.g. (?i)(sqlmap|nikto|acunetix)" />
         </div>
-        <button class="btn btn-primary" id="btn-add-rule" style="margin-top:6px">Save &amp; Deploy Rule</button>
+        <button class="btn btn-primary" id="btn-add-rule" style="margin-top:6px" data-tip="Save and deploy custom rule to agent fleet">Save &amp; Deploy Rule</button>
       </div>
     </div>
   </div>
@@ -578,6 +578,7 @@
 
   <!-- TOAST CONTAINER -->
   <div id="toast-box" class="toast-box"></div>
+  <div id="waffer-tip" class="waffer-tip hidden"></div>
 
   <script src="/app.js"></script>
 </body>
