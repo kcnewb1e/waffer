@@ -156,9 +156,12 @@
                     <option value="">All Agents</option>
                   </select>
                 </div>
-                <div class="date-pill" id="overview-date-range">
+                <div class="date-range-pill" title="Filter timeline, KPIs, vectors, and traffic by custom date range">
                   <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                  <span id="overview-date-text">Last 30 Days</span>
+                  <input type="date" id="overview-from" class="date-bare" aria-label="From date" />
+                  <span class="muted small">to</span>
+                  <input type="date" id="overview-to" class="date-bare" aria-label="To date" />
+                  <button type="button" id="overview-date-reset" class="btn-link hidden" style="padding:0 4px;font-size:11.5px">Reset</button>
                 </div>
               </div>
             </div>
@@ -231,6 +234,7 @@
                   </div>
                 </div>
                 <div id="chart-timeseries" class="chart-box"></div>
+                <div id="timeline-drill" class="timeline-drill"></div>
               </div>
 
               <div class="card card-spacious">
@@ -390,6 +394,11 @@
                 <input id="traffic-search" class="input-search" placeholder="Search by IP, endpoint, rule, or header..." />
               </div>
               <div class="toolbar-filters">
+                <div class="date-range-pill">
+                  <input type="date" id="traffic-from" class="date-bare" aria-label="Traffic from date" />
+                  <span class="muted small">to</span>
+                  <input type="date" id="traffic-to" class="date-bare" aria-label="Traffic to date" />
+                </div>
                 <select id="traffic-filter-agent" class="select-sm"><option value="">All Agents</option></select>
                 <select id="traffic-filter-action" class="select-sm">
                   <option value="">All Actions</option>

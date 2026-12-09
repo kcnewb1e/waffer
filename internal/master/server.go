@@ -752,9 +752,15 @@ func (s *Server) handleDownloadBinary(w http.ResponseWriter, r *http.Request) {
 
 // Dashboard API handlers
 func (s *Server) handleAnalytics(w http.ResponseWriter, r *http.Request) {
-	gran := r.URL.Query().Get("granularity")
-	agID := r.URL.Query().Get("agent_id")
-	res, err := s.store.GetAnalytics(gran, agID)
+	q := r.URL.Query()
+	tzOff, _ := strconv.Atoi(q.Get("tz_offset"))
+	res, err := s.store.GetAnalytics(AnalyticsQuery{
+		Granularity: q.Get("granularity"),
+		AgentID:     q.Get("agent_id"),
+		From:        q.Get("from"),
+		To:          q.Get("to"),
+		TZOffsetMin: tzOff,
+	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -1044,7 +1050,18 @@ func (s *Server) handleBulkAnalyzeFindings(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) handleListTraffic(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	list, err := s.store.ListTrafficEvents(q.Get("agent_id"), q.Get("category"), q.Get("action"), 200)
+	tzOff, _ := strconv.Atoi(q.Get("tz_offset"))
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	list, err := s.store.ListTrafficEventsFiltered(TrafficFilter{
+		AgentID:     q.Get("agent_id"),
+		Category:    q.Get("category"),
+		Action:      q.Get("action"),
+		From:        q.Get("from"),
+		To:          q.Get("to"),
+		Bucket:      q.Get("bucket"),
+		TZOffsetMin: tzOff,
+		Limit:       limit,
+	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

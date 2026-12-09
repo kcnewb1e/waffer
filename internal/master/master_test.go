@@ -646,3 +646,91 @@ func TestMediumSeverityBlockedTrafficEmitsNotification(t *testing.T) {
 		t.Fatalf("expected attack notification for medium-severity blocked XSS, got %+v", notifs)
 	}
 }
+
+func TestAnalyticsTimeSeriesParsesGoTimestampsAndDateRange(t *testing.T) {
+	tmp := t.TempDir()
+	store, err := NewStore(filepath.Join(tmp, "analytics.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	bundle, err := store.CreateAgent(CreateAgentParams{Name: "wp-blog", Mode: "auto", WatchPaths: []string{"/var/www/html"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	yesterday := now.Add(-24 * time.Hour)
+	err = store.SaveTrafficEvent(shared.TrafficEvent{
+		AgentID:   bundle.Agent.ID,
+		SourceIP:  "203.0.113.10",
+		Method:    "POST",
+		Path:      "/wp-comments-post.php",
+		Query:     "",
+		BodySample: "comment=<script>alert(1)</script>",
+		Category:  "xss",
+		Severity:  "high",
+		Action:    "blocked",
+		RuleID:    "rule_builtin_xss",
+		RuleName:  "XSS Script, Event & URI Injection",
+		StatusCode: 403,
+		CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.SaveTrafficEvent(shared.TrafficEvent{
+		AgentID:   bundle.Agent.ID,
+		SourceIP:  "203.0.113.11",
+		Method:    "GET",
+		Path:      "/",
+		Query:     "id=1 UNION SELECT 1,2,3--",
+		Category:  "sqli",
+		Severity:  "critical",
+		Action:    "blocked",
+		RuleID:    "rule_builtin_sqli",
+		RuleName:  "SQL Injection Core",
+		StatusCode: 403,
+		CreatedAt: yesterday,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := store.GetAnalytics(AnalyticsQuery{
+		Granularity: "day",
+		AgentID:     bundle.Agent.ID,
+		TZOffsetMin: -420,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.KPI.TotalBlocked != 2 {
+		t.Fatalf("expected TotalBlocked=2, got %d", res.KPI.TotalBlocked)
+	}
+	sumBlocked := 0
+	for _, b := range res.TimeSeries {
+		sumBlocked += b.Blocked
+	}
+	if sumBlocked != 2 {
+		t.Fatalf("expected TimeSeries sum of Blocked=2 (non-zero spikes), got %d (%+v)", sumBlocked, res.TimeSeries)
+	}
+
+	// Custom From/To single-day range (today local WIB) should match only today's XSS event
+	loc := clientLocation(-420)
+	todayStr := now.In(loc).Format("2006-01-02")
+	filtered, err := store.ListTrafficEventsFiltered(TrafficFilter{
+		AgentID:     bundle.Agent.ID,
+		From:        todayStr,
+		To:          todayStr,
+		TZOffsetMin: -420,
+		Limit:       50,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered) != 1 || filtered[0].Category != "xss" {
+		t.Fatalf("expected 1 today XSS event for custom date filter %s, got %+v", todayStr, filtered)
+	}
+}

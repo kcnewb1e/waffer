@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -909,27 +910,137 @@ func (s *Store) SaveTrafficEvent(ev shared.TrafficEvent) error {
 	return err
 }
 
-func (s *Store) ListTrafficEvents(agentID, category, action string, limit int) ([]shared.TrafficEvent, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 100
+func parseDBTime(raw string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
 	}
+	if idx := strings.Index(s, " m="); idx > 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999 -0700 MST",
+		"2006-01-02 15:04:05 -0700 MST",
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+func clientLocation(tzOffsetMin int) *time.Location {
+	if tzOffsetMin == 0 {
+		return time.UTC
+	}
+	// JS getTimezoneOffset() = UTC - local in minutes (e.g. UTC+7 => -420)
+	return time.FixedZone("client", -tzOffsetMin*60)
+}
+
+func matchesTimeFilter(rawTime string, fromT, toT time.Time, bucket string, loc *time.Location) bool {
+	if fromT.IsZero() && toT.IsZero() && bucket == "" {
+		return true
+	}
+	t, ok := parseDBTime(rawTime)
+	if !ok {
+		return false
+	}
+	tl := t.In(loc)
+	if !fromT.IsZero() && tl.Before(fromT) {
+		return false
+	}
+	if !toT.IsZero() && tl.After(toT) {
+		return false
+	}
+	if bucket != "" {
+		switch len(bucket) {
+		case 4:
+			return tl.Format("2006") == bucket
+		case 7:
+			return tl.Format("2006-01") == bucket
+		case 10:
+			return tl.Format("2006-01-02") == bucket
+		case 16:
+			return tl.Format("2006-01-02 15:00") == bucket
+		default:
+			return strings.HasPrefix(tl.Format("2006-01-02 15:00"), bucket)
+		}
+	}
+	return true
+}
+
+func (s *Store) ListTrafficEvents(agentID, category, action string, limit int) ([]shared.TrafficEvent, error) {
+	return s.ListTrafficEventsFiltered(TrafficFilter{
+		AgentID:  agentID,
+		Category: category,
+		Action:   action,
+		Limit:    limit,
+	})
+}
+
+type TrafficFilter struct {
+	AgentID     string
+	Category    string
+	Action      string
+	From        string // YYYY-MM-DD
+	To          string // YYYY-MM-DD
+	Bucket      string // bucket key from TimeSeries
+	TZOffsetMin int
+	Limit       int
+}
+
+func (s *Store) ListTrafficEventsFiltered(f TrafficFilter) ([]shared.TrafficEvent, error) {
+	limit := f.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	loc := clientLocation(f.TZOffsetMin)
+	var fromT, toT time.Time
+	if strings.TrimSpace(f.From) != "" {
+		if d, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(f.From), loc); err == nil {
+			fromT = d
+		}
+	}
+	if strings.TrimSpace(f.To) != "" {
+		if d, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(f.To), loc); err == nil {
+			toT = d.Add(24*time.Hour - time.Nanosecond)
+		}
+	}
+	if !fromT.IsZero() && !toT.IsZero() && toT.Before(fromT) {
+		fromT, toT = time.Date(toT.Year(), toT.Month(), toT.Day(), 0, 0, 0, 0, loc),
+			time.Date(fromT.Year(), fromT.Month(), fromT.Day(), 23, 59, 59, 999999999, loc)
+	}
+
 	q := `SELECT t.id, t.agent_id, COALESCE(a.name, t.agent_id), t.source_ip, t.method, t.path, t.query, t.user_agent, t.headers_sample, t.body_sample, t.category, t.severity, t.action, t.rule_id, t.rule_name, t.rule_version, t.matched_field, t.matched_sample, t.status_code, COALESCE(t.response_headers,''), COALESCE(t.response_sample,''), t.created_at
 	      FROM traffic_events t LEFT JOIN agents a ON a.id = t.agent_id WHERE 1=1`
 	var args []any
-	if agentID != "" {
+	if f.AgentID != "" {
 		q += ` AND t.agent_id = ?`
-		args = append(args, agentID)
+		args = append(args, f.AgentID)
 	}
-	if category != "" {
+	if f.Category != "" {
 		q += ` AND t.category = ?`
-		args = append(args, category)
+		args = append(args, f.Category)
 	}
-	if action != "" {
+	if f.Action != "" {
 		q += ` AND t.action = ?`
-		args = append(args, action)
+		args = append(args, f.Action)
+	}
+	hasDateFilter := !fromT.IsZero() || !toT.IsZero() || strings.TrimSpace(f.Bucket) != ""
+	queryLimit := limit
+	if hasDateFilter && queryLimit < 1000 {
+		queryLimit = 1000
 	}
 	q += ` ORDER BY t.created_at DESC LIMIT ?`
-	args = append(args, limit)
+	args = append(args, queryLimit)
 
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
@@ -939,8 +1050,18 @@ func (s *Store) ListTrafficEvents(agentID, category, action string, limit int) (
 	var res []shared.TrafficEvent
 	for rows.Next() {
 		var t shared.TrafficEvent
-		if err := rows.Scan(&t.ID, &t.AgentID, &t.AgentName, &t.SourceIP, &t.Method, &t.Path, &t.Query, &t.UserAgent, &t.HeadersSample, &t.BodySample, &t.Category, &t.Severity, &t.Action, &t.RuleID, &t.RuleName, &t.RuleVersion, &t.MatchedField, &t.MatchedSample, &t.StatusCode, &t.ResponseHeaders, &t.ResponseSample, &t.CreatedAt); err == nil {
+		var rawCreated string
+		if err := rows.Scan(&t.ID, &t.AgentID, &t.AgentName, &t.SourceIP, &t.Method, &t.Path, &t.Query, &t.UserAgent, &t.HeadersSample, &t.BodySample, &t.Category, &t.Severity, &t.Action, &t.RuleID, &t.RuleName, &t.RuleVersion, &t.MatchedField, &t.MatchedSample, &t.StatusCode, &t.ResponseHeaders, &t.ResponseSample, &rawCreated); err == nil {
+			if parsed, ok := parseDBTime(rawCreated); ok {
+				t.CreatedAt = parsed
+			}
+			if !matchesTimeFilter(rawCreated, fromT, toT, strings.TrimSpace(f.Bucket), loc) {
+				continue
+			}
 			res = append(res, t)
+			if len(res) >= limit {
+				break
+			}
 		}
 	}
 	return res, nil
@@ -1144,8 +1265,18 @@ func (s *Store) ListNotifications(limit int) ([]shared.NotificationEvent, error)
 }
 
 // Analytics & Infographics
+type AnalyticsQuery struct {
+	Granularity string
+	AgentID     string
+	From        string // YYYY-MM-DD in client local tz
+	To          string // YYYY-MM-DD in client local tz
+	TZOffsetMin int
+}
+
 type AnalyticsResponse struct {
 	Granularity string           `json:"granularity"`
+	From        string           `json:"from"`
+	To          string           `json:"to"`
 	KPI         AnalyticsKPI     `json:"kpi"`
 	TimeSeries  []TimeBucket     `json:"time_series"`
 	ByCategory  []CategoryMetric `json:"by_category"`
@@ -1187,12 +1318,67 @@ type AgentMetric struct {
 	MemoryMB       float64 `json:"memory_mb"`
 }
 
-func (s *Store) GetAnalytics(granularity, agentID string) (*AnalyticsResponse, error) {
+func (s *Store) GetAnalytics(q AnalyticsQuery) (*AnalyticsResponse, error) {
+	granularity := q.Granularity
 	if granularity != "hour" && granularity != "day" && granularity != "month" && granularity != "year" {
 		granularity = "day"
 	}
+	loc := clientLocation(q.TZOffsetMin)
+	nowLocal := time.Now().In(loc)
 
-	resp := &AnalyticsResponse{Granularity: granularity}
+	var winStart, winEnd time.Time
+	hasCustom := strings.TrimSpace(q.From) != "" || strings.TrimSpace(q.To) != ""
+	if hasCustom {
+		if strings.TrimSpace(q.From) != "" {
+			if d, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(q.From), loc); err == nil {
+				winStart = d
+			}
+		}
+		if strings.TrimSpace(q.To) != "" {
+			if d, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(q.To), loc); err == nil {
+				winEnd = d.Add(24*time.Hour - time.Nanosecond)
+			}
+		}
+		if winStart.IsZero() && !winEnd.IsZero() {
+			winStart = time.Date(winEnd.Year(), winEnd.Month(), winEnd.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -29)
+		}
+		if !winStart.IsZero() && winEnd.IsZero() {
+			winEnd = time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 23, 59, 59, 999999999, loc)
+		}
+		if winEnd.Before(winStart) {
+			winStart, winEnd = time.Date(winEnd.Year(), winEnd.Month(), winEnd.Day(), 0, 0, 0, 0, loc),
+				time.Date(winStart.Year(), winStart.Month(), winStart.Day(), 23, 59, 59, 999999999, loc)
+		}
+		spanDays := winEnd.Sub(winStart).Hours() / 24
+		if spanDays <= 2.1 {
+			granularity = "hour"
+		} else if spanDays > 120 {
+			granularity = "month"
+		} else {
+			granularity = "day"
+		}
+	} else {
+		switch granularity {
+		case "hour":
+			winEnd = nowLocal
+			winStart = time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), nowLocal.Hour(), 0, 0, 0, loc).Add(-23 * time.Hour)
+		case "day":
+			winEnd = time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 23, 59, 59, 999999999, loc)
+			winStart = time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -29)
+		case "month":
+			winEnd = time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 23, 59, 59, 999999999, loc)
+			winStart = time.Date(nowLocal.Year(), nowLocal.Month(), 1, 0, 0, 0, 0, loc).AddDate(0, -11, 0)
+		case "year":
+			winEnd = time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 23, 59, 59, 999999999, loc)
+			winStart = time.Date(nowLocal.Year()-4, 1, 1, 0, 0, 0, 0, loc)
+		}
+	}
+
+	resp := &AnalyticsResponse{
+		Granularity: granularity,
+		From:        winStart.Format("2006-01-02"),
+		To:          winEnd.Format("2006-01-02"),
+	}
 
 	// Agent KPIs
 	agents, _ := s.ListAgents()
@@ -1209,123 +1395,141 @@ func (s *Store) GetAnalytics(granularity, agentID string) (*AnalyticsResponse, e
 	agentFilterT := ""
 	agentFilterB := ""
 	var args []any
-	if agentID != "" {
+	if q.AgentID != "" {
 		agentFilterF = " AND agent_id = ?"
 		agentFilterT = " AND agent_id = ?"
 		agentFilterB = " AND agent_id = ?"
-		args = append(args, agentID)
+		args = append(args, q.AgentID)
 	}
 
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM findings WHERE status='open'`+agentFilterF, args...).Scan(&resp.KPI.OpenFindings)
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM traffic_events WHERE action IN ('blocked','hardened')`+agentFilterT, args...).Scan(&resp.KPI.TotalBlocked)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM waf_rules WHERE source='ai_self_hardening' AND enabled=1`).Scan(&resp.KPI.HardeningRules)
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM bypass_incidents WHERE 1=1`+agentFilterB, args...).Scan(&resp.KPI.TotalIncidents)
 
-	// Time series grouping
-	var sqliteFmt, sinceModifier string
+	var timeFmt string
 	switch granularity {
 	case "hour":
-		sqliteFmt = "%Y-%m-%d %H:00"
-		sinceModifier = "-24 hours"
+		timeFmt = "2006-01-02 15:00"
 	case "day":
-		sqliteFmt = "%Y-%m-%d"
-		sinceModifier = "-30 days"
+		timeFmt = "2006-01-02"
 	case "month":
-		sqliteFmt = "%Y-%m"
-		sinceModifier = "-12 months"
+		timeFmt = "2006-01"
 	case "year":
-		sqliteFmt = "%Y"
-		sinceModifier = "-5 years"
+		timeFmt = "2006"
 	}
 
 	buckets := map[string]*TimeBucket{}
+	var orderedKeys []string
 	ensureBucket := func(k string) *TimeBucket {
 		if b, ok := buckets[k]; ok {
 			return b
 		}
 		b := &TimeBucket{Bucket: k}
 		buckets[k] = b
+		orderedKeys = append(orderedKeys, k)
 		return b
 	}
 
-	// Pre-populate continuous time buckets for clean chart display
-	now := time.Now().UTC()
-	var orderedKeys []string
-	switch granularity {
-	case "hour":
-		for i := 23; i >= 0; i-- {
-			k := now.Add(-time.Duration(i) * time.Hour).Format("2006-01-02 15:00")
-			orderedKeys = append(orderedKeys, k)
-			ensureBucket(k)
-		}
-	case "day":
-		for i := 29; i >= 0; i-- {
-			k := now.AddDate(0, 0, -i).Format("2006-01-02")
-			orderedKeys = append(orderedKeys, k)
-			ensureBucket(k)
-		}
-	case "month":
-		for i := 11; i >= 0; i-- {
-			k := now.AddDate(0, -i, 0).Format("2006-01")
-			orderedKeys = append(orderedKeys, k)
-			ensureBucket(k)
-		}
-	case "year":
-		for i := 4; i >= 0; i-- {
-			k := now.AddDate(-i, 0, 0).Format("2006")
-			orderedKeys = append(orderedKeys, k)
-			ensureBucket(k)
+	// Build continuous timeline buckets across [winStart, winEnd] in local time
+	cur := winStart
+	for !cur.After(winEnd) && len(orderedKeys) < 120 {
+		ensureBucket(cur.Format(timeFmt))
+		switch granularity {
+		case "hour":
+			cur = cur.Add(time.Hour)
+		case "day":
+			cur = cur.AddDate(0, 0, 1)
+		case "month":
+			cur = time.Date(cur.Year(), cur.Month()+1, 1, 0, 0, 0, 0, loc)
+		case "year":
+			cur = time.Date(cur.Year()+1, 1, 1, 0, 0, 0, 0, loc)
 		}
 	}
 
-	querySeries := func(table, timeCol, extraWhere string, setter func(*TimeBucket, int)) {
-		q := fmt.Sprintf(`SELECT strftime('%s', %s) AS b, COUNT(*) FROM %s WHERE %s >= datetime('now', '%s') %s GROUP BY b`,
-			sqliteFmt, timeCol, table, timeCol, sinceModifier, extraWhere)
-		rows, err := s.db.Query(q, args...)
-		if err != nil {
-			return
+	inWindow := func(rawTS string) (time.Time, bool) {
+		parsed, ok := parseDBTime(rawTS)
+		if !ok {
+			return time.Time{}, false
 		}
-		defer rows.Close()
+		tl := parsed.In(loc)
+		if tl.Before(winStart) || tl.After(winEnd) {
+			return time.Time{}, false
+		}
+		return tl, true
+	}
+
+	fCatMap := map[string]int{}
+	if rows, err := s.db.Query(`SELECT category, detected_at FROM findings WHERE 1=1`+agentFilterF, args...); err == nil {
 		for rows.Next() {
-			var k string
-			var c int
-			if err := rows.Scan(&k, &c); err == nil {
-				setter(ensureBucket(k), c)
+			var cat, rawTS string
+			if err := rows.Scan(&cat, &rawTS); err == nil {
+				if tl, ok := inWindow(rawTS); ok {
+					k := tl.Format(timeFmt)
+					if b, exists := buckets[k]; exists {
+						b.Findings++
+					}
+					if cat != "" {
+						fCatMap[cat]++
+					}
+				}
 			}
 		}
+		_ = rows.Close()
 	}
 
-	querySeries("findings", "detected_at", agentFilterF, func(b *TimeBucket, c int) { b.Findings = c })
-	querySeries("traffic_events", "created_at", "AND action IN ('blocked','hardened')"+agentFilterT, func(b *TimeBucket, c int) { b.Blocked = c })
-	querySeries("bypass_incidents", "detected_at", agentFilterB, func(b *TimeBucket, c int) { b.Hardened = c })
+	tCatMap := map[string]int{}
+	if rows, err := s.db.Query(`SELECT category, action, created_at FROM traffic_events WHERE 1=1`+agentFilterT, args...); err == nil {
+		for rows.Next() {
+			var cat, action, rawTS string
+			if err := rows.Scan(&cat, &action, &rawTS); err == nil {
+				if tl, ok := inWindow(rawTS); ok {
+					if action == "blocked" || action == "hardened" {
+						resp.KPI.TotalBlocked++
+						k := tl.Format(timeFmt)
+						if b, exists := buckets[k]; exists {
+							b.Blocked++
+						}
+					}
+					if cat != "" {
+						tCatMap[cat]++
+					}
+				}
+			}
+		}
+		_ = rows.Close()
+	}
+
+	if rows, err := s.db.Query(`SELECT detected_at FROM bypass_incidents WHERE 1=1`+agentFilterB, args...); err == nil {
+		for rows.Next() {
+			var rawTS string
+			if err := rows.Scan(&rawTS); err == nil {
+				if tl, ok := inWindow(rawTS); ok {
+					resp.KPI.TotalIncidents++
+					k := tl.Format(timeFmt)
+					if b, exists := buckets[k]; exists {
+						b.Hardened++
+					}
+				}
+			}
+		}
+		_ = rows.Close()
+	}
 
 	for _, k := range orderedKeys {
 		resp.TimeSeries = append(resp.TimeSeries, *buckets[k])
 	}
 
-	// Category Breakdown (Findings + Traffic)
-	fCatRows, err := s.db.Query(`SELECT category, COUNT(*) FROM findings WHERE detected_at >= datetime('now', '`+sinceModifier+`')`+agentFilterF+` GROUP BY category ORDER BY COUNT(*) DESC`, args...)
-	if err == nil {
-		defer fCatRows.Close()
-		for fCatRows.Next() {
-			var m CategoryMetric
-			m.Source = "finding"
-			if err := fCatRows.Scan(&m.Category, &m.Count); err == nil {
-				resp.ByCategory = append(resp.ByCategory, m)
-			}
-		}
+	for cat, cnt := range fCatMap {
+		resp.ByCategory = append(resp.ByCategory, CategoryMetric{Category: cat, Source: "finding", Count: cnt})
 	}
-	tCatRows, err := s.db.Query(`SELECT category, COUNT(*) FROM traffic_events WHERE created_at >= datetime('now', '`+sinceModifier+`')`+agentFilterT+` GROUP BY category ORDER BY COUNT(*) DESC`, args...)
-	if err == nil {
-		defer tCatRows.Close()
-		for tCatRows.Next() {
-			var m CategoryMetric
-			m.Source = "traffic"
-			if err := tCatRows.Scan(&m.Category, &m.Count); err == nil {
-				resp.ByCategory = append(resp.ByCategory, m)
-			}
-		}
+	for cat, cnt := range tCatMap {
+		resp.ByCategory = append(resp.ByCategory, CategoryMetric{Category: cat, Source: "traffic", Count: cnt})
 	}
+	sort.Slice(resp.ByCategory, func(i, j int) bool {
+		if resp.ByCategory[i].Count == resp.ByCategory[j].Count {
+			return resp.ByCategory[i].Category < resp.ByCategory[j].Category
+		}
+		return resp.ByCategory[i].Count > resp.ByCategory[j].Count
+	})
 
 	// Per-Agent Breakdown
 	for _, ag := range agents {

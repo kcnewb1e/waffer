@@ -17,6 +17,10 @@ const state = {
   audPage: 1,
   trafficEvents: [],
   trafficPage: 1,
+  customFrom: '',
+  customTo: '',
+  selectedBucket: '',
+  timelineEvents: [],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -322,12 +326,40 @@ async function loadAgentsDropdown() {
 document.querySelectorAll('#granularity-tabs .seg-btn').forEach((b) => {
   b.onclick = () => {
     state.granularity = b.dataset.g;
+    state.customFrom = '';
+    state.customTo = '';
+    state.selectedBucket = '';
+    $('overview-date-reset').classList.add('hidden');
     document.querySelectorAll('#granularity-tabs .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
     loadOverview();
   };
 });
 $('overview-agent-filter').onchange = (e) => {
   state.agentFilter = e.target.value;
+  state.selectedBucket = '';
+  loadOverview();
+};
+['overview-from', 'overview-to'].forEach((id) => {
+  $(id).onchange = () => {
+    state.customFrom = $('overview-from').value;
+    state.customTo = $('overview-to').value;
+    state.selectedBucket = '';
+    const hasCustom = !!(state.customFrom || state.customTo);
+    $('overview-date-reset').classList.toggle('hidden', !hasCustom);
+    if (hasCustom) {
+      document.querySelectorAll('#granularity-tabs .seg-btn').forEach((x) => x.classList.remove('active'));
+    }
+    loadOverview();
+  };
+});
+$('overview-date-reset').onclick = () => {
+  state.customFrom = '';
+  state.customTo = '';
+  state.selectedBucket = '';
+  $('overview-from').value = '';
+  $('overview-to').value = '';
+  $('overview-date-reset').classList.add('hidden');
+  document.querySelectorAll('#granularity-tabs .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.g === state.granularity));
   loadOverview();
 };
 
@@ -381,7 +413,16 @@ function calcHalfDelta(series, field) {
 }
 
 async function loadOverview() {
-  const data = await api(`/api/analytics?granularity=${encodeURIComponent(state.granularity)}&agent_id=${encodeURIComponent(state.agentFilter)}`);
+  const tzOff = new Date().getTimezoneOffset();
+  const params = new URLSearchParams({
+    granularity: state.granularity,
+    agent_id: state.agentFilter,
+    tz_offset: String(tzOff),
+  });
+  if (state.customFrom) params.set('from', state.customFrom);
+  if (state.customTo) params.set('to', state.customTo);
+
+  const data = await api('/api/analytics?' + params.toString());
   const k = data.kpi;
   const series = data.time_series || [];
   const cats = data.by_category || [];
@@ -393,17 +434,18 @@ async function loadOverview() {
   $('kpi-hardened').textContent = k.hardening_rules;
   $('kpi-incidents-sub').textContent = `${k.total_incidents} bypass incidents patched`;
 
-  const dateText = $('overview-date-text');
-  if (dateText) dateText.textContent = formatOverviewWindow(state.granularity, series);
+  if (!state.customFrom && data.from) $('overview-from').value = data.from;
+  if (!state.customTo && data.to) $('overview-to').value = data.to;
 
+  const effGran = data.granularity || state.granularity;
   const subMap = {
-    hour: 'Attack activity and defense actions over time (hourly).',
-    day: 'Attack activity and defense actions over time (daily).',
-    month: 'Attack activity and defense actions over time (monthly).',
-    year: 'Attack activity and defense actions over time (yearly).',
+    hour: 'Attack activity and defense actions over time (hourly). Click any point to inspect traffic.',
+    day: 'Attack activity and defense actions over time (daily). Click any point to inspect traffic.',
+    month: 'Attack activity and defense actions over time (monthly). Click any point to inspect traffic.',
+    year: 'Attack activity and defense actions over time (yearly). Click any point to inspect traffic.',
   };
   const tlSub = $('timeline-sub');
-  if (tlSub) tlSub.textContent = subMap[state.granularity] || subMap.day;
+  if (tlSub) tlSub.textContent = subMap[effGran] || subMap.day;
 
   const blkBadge = $('kpi-blocked-badge');
   const blkDelta = calcHalfDelta(series, 'blocked');
@@ -431,7 +473,81 @@ async function loadOverview() {
   renderCategories(cats);
   renderOverviewAgents(data.by_agent || []);
   renderKeyInsights(k, cats, blkDelta);
+  await loadTimelineTraffic(data.from || '', data.to || '');
 }
+
+async function loadTimelineTraffic(winFrom, winTo) {
+  const box = $('timeline-drill');
+  if (!box) return;
+  const tzOff = new Date().getTimezoneOffset();
+  const params = new URLSearchParams({
+    agent_id: state.agentFilter,
+    tz_offset: String(tzOff),
+    limit: '40',
+  });
+  if (state.selectedBucket) {
+    params.set('bucket', state.selectedBucket);
+  } else {
+    if (winFrom) params.set('from', winFrom);
+    if (winTo) params.set('to', winTo);
+  }
+  const data = await api('/api/traffic?' + params.toString());
+  const events = data.events || [];
+  state.timelineEvents = events;
+
+  const scopeLabel = state.selectedBucket
+    ? `Bucket: ${state.selectedBucket}`
+    : `${winFrom || '-'} to ${winTo || '-'}`;
+  const clearBtn = state.selectedBucket
+    ? `<button type="button" class="btn-link" style="font-size:11.5px;padding:2px 6px" onclick="clearTimelineBucket()">Show Full Range</button>`
+    : '';
+
+  const rowsHtml = events.length ? events.map((t) => {
+    const reqTxt = `${t.method || 'GET'} ${t.path || '/'}${t.query ? '?' + t.query : ''}`;
+    const payloadHint = t.matched_sample || t.body_sample || t.query || '-';
+    const d = new Date(t.created_at);
+    const timeStr = isNaN(d.getTime()) ? '-' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+    return `
+      <div class="timeline-ev-row" onclick="inspectTraffic('${esc(t.id)}')">
+        <span class="muted">${esc(timeStr)}</span>
+        <span class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.source_ip || '-')}</span>
+        <div style="min-width:0">
+          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><code class="code-inline">${esc(reqTxt)}</code></div>
+          <div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">${esc(t.rule_name || t.category)} &bull; ${esc(payloadHint)}</div>
+        </div>
+        <span><span class="tag-chip">${esc(t.category)}</span></span>
+        <span>${trafficStatusDot(t)}</span>
+        <button type="button" class="btn-icon-ghost btn-ico-box" onclick="event.stopPropagation();inspectTraffic('${esc(t.id)}')" data-tip="Inspect full HTTP request &amp; response">${ICONS.eye}</button>
+      </div>
+    `;
+  }).join('') : `<div class="muted small">No attack or traffic events recorded in ${esc(scopeLabel)}.</div>`;
+
+  box.innerHTML = `
+    <div class="timeline-drill-head">
+      <div class="small">
+        <strong>Traffic Breakdown</strong>
+        <span class="muted">(${esc(scopeLabel)} &bull; ${events.length} event${events.length === 1 ? '' : 's'})</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        ${clearBtn}
+        <button type="button" class="btn-link" style="font-size:11.5px;padding:2px 6px" onclick="openTrafficWithWindow('${esc(winFrom || '')}','${esc(winTo || '')}')">Open in Traffic View</button>
+      </div>
+    </div>
+    <div class="timeline-drill-list">${rowsHtml}</div>
+  `;
+}
+
+window.clearTimelineBucket = () => {
+  state.selectedBucket = '';
+  loadOverview();
+};
+
+window.openTrafficWithWindow = (fromVal, toVal) => {
+  if ($('traffic-from')) $('traffic-from').value = fromVal || '';
+  if ($('traffic-to')) $('traffic-to').value = toVal || '';
+  if ($('traffic-filter-agent')) $('traffic-filter-agent').value = state.agentFilter || '';
+  switchView('traffic');
+};
 
 function renderTimeSeriesChart(series) {
   const box = $('chart-timeseries');
@@ -482,8 +598,10 @@ function renderTimeSeriesChart(series) {
       const shortLbl = pt.bucket.length > 10 ? pt.bucket.slice(11) : pt.bucket.slice(5);
       labels += `<text x="${cx.toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="#8494ad" font-size="10.5">${esc(shortLbl || pt.bucket)}</text>`;
     }
-    const title = `${pt.bucket}\nBlocked: ${pt.blocked} | Findings: ${pt.findings} | Hardened: ${pt.hardened}`;
-    hitboxes += `<rect x="${(cx - colW / 2).toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${plotH}" fill="transparent"><title>${esc(title)}</title></rect>`;
+    const isSel = state.selectedBucket === pt.bucket;
+    const fillAttr = isSel ? 'rgba(56, 189, 248, 0.14)' : 'transparent';
+    const title = `${pt.bucket}\nBlocked: ${pt.blocked} | Findings: ${pt.findings} | Hardened: ${pt.hardened}\n(Click to inspect traffic)`;
+    hitboxes += `<rect class="chart-hit" data-bucket="${esc(pt.bucket)}" x="${(cx - colW / 2).toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${plotH}" rx="4" fill="${fillAttr}" onclick="selectTimelineBucket('${esc(pt.bucket)}')"><title>${esc(title)}</title></rect>`;
   });
 
   const defs = `
@@ -505,6 +623,11 @@ function renderTimeSeriesChart(series) {
 
   box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto">${defs}${grid}${svgFindings}${svgHardened}${svgBlocked}${labels}${hitboxes}</svg>`;
 }
+
+window.selectTimelineBucket = (bucket) => {
+  state.selectedBucket = state.selectedBucket === bucket ? '' : bucket;
+  loadOverview();
+};
 
 function renderCategories(cats) {
   const box = $('chart-categories');
@@ -1188,8 +1311,8 @@ window.analyzeFinding = async (id, refreshModal = false) => {
 };
 
 // Traffic
-['traffic-filter-agent', 'traffic-filter-action'].forEach((id) => {
-  $(id).onchange = loadTraffic;
+['traffic-filter-agent', 'traffic-filter-action', 'traffic-from', 'traffic-to'].forEach((id) => {
+  if ($(id)) $(id).onchange = loadTraffic;
 });
 $('traffic-search').oninput = () => {
   state.trafficPage = 1;
@@ -1202,7 +1325,10 @@ async function loadTraffic() {
   const q = new URLSearchParams({
     agent_id: $('traffic-filter-agent').value,
     action: $('traffic-filter-action').value,
+    tz_offset: String(new Date().getTimezoneOffset()),
   });
+  if ($('traffic-from') && $('traffic-from').value) q.set('from', $('traffic-from').value);
+  if ($('traffic-to') && $('traffic-to').value) q.set('to', $('traffic-to').value);
   const data = await api('/api/traffic?' + q.toString());
   state.trafficEvents = data.events || [];
   state.trafficPage = 1;
@@ -1311,7 +1437,7 @@ function buildCurlCommand(t) {
 }
 
 window.inspectTraffic = (id) => {
-  const t = state.trafficEvents.find((x) => x.id === id);
+  const t = state.trafficEvents.find((x) => x.id === id) || (state.timelineEvents || []).find((x) => x.id === id);
   if (!t) return;
 
   const fullPath = `${t.path || '/'}${t.query ? '?' + t.query : ''}`;
