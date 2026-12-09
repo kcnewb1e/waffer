@@ -35,6 +35,17 @@
 
 ---
 
+## 📋 Minimum Requirements
+
+| Component | Supported OS &amp; Stack | Minimum Spec | Footprint |
+| :--- | :--- | :--- | :--- |
+| 🖥️ **Target Web Server** (`Agent`) | **Linux** (`amd64`/`arm64`), **macOS**, **Windows** | `1 vCPU`, `512 MB RAM`, `~20 MB` disk | `6.8-7.5 MB` static binary, `~15 MB` RAM |
+| 🛡️ **Inline `403` Block** | Nginx / Apache / OpenLiteSpeed + **PHP-FPM** | Auto-configured via `auto_prepend_file` | Local TCP IPC (`127.0.0.1:19876`) |
+| 📜 **Log &amp; File Protection** | Any stack (Nginx, Apache, Node, Python, Go) | Read access to webroot &amp; `access.log` | `fsnotify` + mtime-cached scan |
+| 🐳 **Master Panel** (`Control Plane`) | **Linux** (Docker) / **macOS** / **Windows** | `1 vCPU`, `1 GB RAM` (Docker build) or `512 MB` (binary) | `11 MB` binary + embedded SQLite |
+
+---
+
 ## 🚀 Installation
 
 ![Waffer 3-Step Installation & Deployment Flow](docs/install-flow.jpg)
