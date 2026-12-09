@@ -627,6 +627,7 @@ func TestFormURLEncodedStoredXSSBlockedInProxyAndSensor(t *testing.T) {
 	formPayloads := []string{
 		"author=tester&comment=%3Cscript%3Ealert%281%29%3C%2Fscript%3E&comment_post_ID=2",
 		"author=tester&comment=%3Cimg+src%3Dx+onerror%3Dalert%281%29%3E&comment_post_ID=2",
+		"author=tester&comment=%25253Cscript%25253Ealert%281%29%25253C%25252Fscript%25253E&comment_post_ID=2",
 	}
 	for _, fp := range formPayloads {
 		req := httptest.NewRequest(http.MethodPost, "/wp-comments-post.php", strings.NewReader(fp))
@@ -823,6 +824,7 @@ func TestJudolNormalizerAndHybridClassifier(t *testing.T) {
 		"comment=G A C O R 7 7  b o n u s  n e w  m e m b e r  k l i k  b i o",
 		"comment=G A C O R 7 7 b o n u s n e w m e m b e r",
 		"comment=ＧＡＣＯＲ７７ ｂｏｎｕｓ",
+		"comment=d4ft4r s3k4r4ng",
 	} {
 		if blocked, rule := ins.InspectPre(RecentRequest{
 			SourceIP:   "203.0.113.12",
@@ -856,6 +858,7 @@ func TestJudolNormalizerAndHybridClassifier(t *testing.T) {
 		"comment=deposit minimal 50rb untuk member baru toko online kami",
 		"comment=Review Protocol Zero bagus, mekanik bola dan slot inventori mantap!",
 		"comment=Pakai php82, nginx, dan docker compose port8080 di server linux",
+		"comment=Silakan daftar sekarang untuk mengikuti webinar <user@example.com>",
 	}
 	for _, p := range cleanPayloads {
 		if blocked, rule := ins.InspectPre(RecentRequest{

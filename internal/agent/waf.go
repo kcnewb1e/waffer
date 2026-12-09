@@ -173,7 +173,20 @@ func (e *RuleEngine) Match(reqPath, rawQuery, body, headersStr, userAgent, sourc
 var (
 	rxSQLInlineComment = regexp.MustCompile(`/\*[\s\S]*?\*/`)
 	rxMySQLCondComment = regexp.MustCompile(`/\*!\d*([\s\S]*?)\*/`)
+	rxXSSTagDot        = regexp.MustCompile(`<(/?)([a-zA-Z]{1,12})[.\x00]+([a-zA-Z]{1,12})`)
 )
+
+func collapseXSSTagDots(s string) string {
+	out := s
+	for i := 0; i < 3; i++ {
+		next := rxXSSTagDot.ReplaceAllString(out, "<$1$2$3")
+		if next == out {
+			break
+		}
+		out = next
+	}
+	return out
+}
 
 func decodeHTMLAndUTF7ForWAF(s string) string {
 	out := s
@@ -297,6 +310,20 @@ func (e *RuleEngine) MatchDetailed(reqPath, rawQuery, body, headersStr, userAgen
 				if m := cr.Regex.FindString(collapsedSQL); m != "" {
 					matchedSample = m
 				}
+				if matchedSample == "" {
+					unwrappedTight := rxMySQLCondComment.ReplaceAllString(hay, "$1")
+					tightSQL := rxSQLInlineComment.ReplaceAllString(unwrappedTight, "")
+					if m := cr.Regex.FindString(tightSQL); m != "" {
+						matchedSample = m
+					}
+				}
+			}
+			if matchedSample == "" && r.Category == "xss" && strings.Contains(hay, "<") {
+				if collapsedTag := collapseXSSTagDots(hay); collapsedTag != hay {
+					if m := cr.Regex.FindString(collapsedTag); m != "" {
+						matchedSample = m
+					}
+				}
 			}
 			if matchedSample == "" && r.Category == "judol" {
 				normHay, ok := judolNormCache[field]
@@ -363,7 +390,7 @@ func (p *ProxyWAF) SetMode(m string) {
 
 func decodeQueryString(raw string) string {
 	cur := raw
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 3; i++ {
 		next, err := url.QueryUnescape(cur)
 		if err != nil || next == "" || next == cur {
 			break

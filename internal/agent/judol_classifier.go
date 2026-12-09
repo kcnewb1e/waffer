@@ -18,7 +18,7 @@ var (
 	rxBrandDigits    = regexp.MustCompile(`^[a-z]{3,16}[0-9]{2,4}$`)
 	rxPrefixDigits   = regexp.MustCompile(`^([a-z0-9@$]{3,16}?)([0-9]{2,4})$`)
 	rxSpacedSingle   = regexp.MustCompile(`(?:^|\s)([a-z0-9](?:\s+[a-z0-9]){2,})(?:\s|$)`)
-	rxMultiSpaceSep  = regexp.MustCompile(`\s{2,}`)
+	rxMultiSpaceSep  = regexp.MustCompile(`(?:\s{2,}|[=&])+`)
 	rxDigitToLetter  = regexp.MustCompile(`([0-9])([a-z])`)
 	judolSubKeywords = []string{
 		"gacor", "maxwin", "rungkad", "scatter", "rollingan", "freebet",
@@ -179,24 +179,40 @@ func foldHomoglyphRune(r rune) rune {
 	case r >= 0x1D7CE && r <= 0x1D7FF:
 		return '0' + ((r - 0x1D7CE) % 10)
 	}
-	// Common accented Latin & Cyrillic homoglyphs
+	// Common accented Latin, Cyrillic & Greek homoglyphs
 	switch r {
-	case 'à', 'á', 'â', 'ã', 'ä', 'å', 'а', 'А', 'À', 'Á', 'Â', 'Ã', 'Ä', 'Å':
+	case 'à', 'á', 'â', 'ã', 'ä', 'å', 'а', 'А', 'Α', 'À', 'Á', 'Â', 'Ã', 'Ä', 'Å':
 		return 'a'
-	case 'è', 'é', 'ê', 'ë', 'е', 'Е', 'È', 'É', 'Ê', 'Ë':
+	case 'в', 'В', 'Β':
+		return 'b'
+	case 'è', 'é', 'ê', 'ë', 'е', 'Е', 'Ε', 'È', 'É', 'Ê', 'Ë':
 		return 'e'
+	case 'н', 'Н', 'Η':
+		return 'h'
 	case 'ì', 'í', 'î', 'ï', 'і', 'І', 'Ì', 'Í', 'Î', 'Ï':
 		return 'i'
-	case 'ò', 'ó', 'ô', 'õ', 'ö', 'о', 'О', 'Ò', 'Ó', 'Ô', 'Õ', 'Ö':
+	case 'ј', 'Ј':
+		return 'j'
+	case 'к', 'К', 'Κ':
+		return 'k'
+	case 'м', 'М', 'Μ':
+		return 'm'
+	case 'ò', 'ó', 'ô', 'õ', 'ö', 'о', 'О', 'Ο', 'Ò', 'Ó', 'Ô', 'Õ', 'Ö':
 		return 'o'
 	case 'ù', 'ú', 'û', 'ü', 'Ù', 'Ú', 'Û', 'Ü':
 		return 'u'
-	case 'р', 'Р':
+	case 'р', 'Р', 'Ρ':
 		return 'p'
-	case 'с', 'С':
+	case 'ѕ', 'Ѕ':
+		return 's'
+	case 'с', 'С', 'Ϲ':
 		return 'c'
-	case 'х', 'Х':
+	case 'т', 'Т', 'Τ':
+		return 't'
+	case 'х', 'Х', 'Χ':
 		return 'x'
+	case 'у', 'У':
+		return 'y'
 	}
 	return r
 }
@@ -427,6 +443,11 @@ func EvaluateJudolScore(raw string) JudolScoreResult {
 	}
 
 	dampTotal := 0.0
+	for _, rTok := range rawTokens {
+		if lt := leetFoldToken(rTok); (lt == "daftar" || lt == "sekarang") && rTok != lt {
+			addSig("leet:"+lt, 2.5)
+		}
+	}
 	for _, tok := range leetTokens {
 		if w, ok := judolUnigramWeights[tok]; ok {
 			addSig(tok, w)
