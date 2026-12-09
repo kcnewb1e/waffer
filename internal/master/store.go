@@ -303,6 +303,12 @@ func (s *Store) seedBuiltinRules() error {
 			Pattern: `(?i)((?:^|\n|\s)x-artx-key\s*:|artex_write_probe|artx_persist_ok|artex_control_marker|artex-probe-|/zzz-nonexistent-xyz123|zzz_nonexistent_abc\.txt|\bnotexist-xyz\b|code=aaaa&state=notvalidb64|write-output\s+bb\s+aaaa|\bokquoted\b|\bokenc\b)|(?:eyJhbGciOiJub25lI|eyJ0eXAiOiJKV1QiLCJhbGciOiJub25lI|eyJhbGciOiJOb25lI|eyJhbGciOiJOT05FI)`,
 			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks ARTEX canary probes, custom headers, unsigned alg=none JWT/OAuth probes, and LLM verification commands", CreatedAt: now,
 		},
+		{
+			ID: "rule_builtin_judol_spam", AgentID: "*", Name: "Online Gambling (Judol / Judi Bola) Spam Injection",
+			Category: "judol", Severity: "medium", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)(\b(?:judi\s*bola|taruhan\s*bola|mix\s*parlay|sbobet\w*|ibcbet\w*|nova88|cmd368|judol|slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(?:slot|hari\s*ini)|scatter\s*hitam|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan|bandar\s*(?:togel|bola)|situs\s*judi|agen\s*(?:bola|sbobet|slot|togel)|link\s*alternatif\s*(?:slot|togel|sbobet|judi)|bocoran\s*(?:slot|rtp|togel)|togel\s*(?:hk|sgp|sdy|hongkong|singapore|sidney|online))\b)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks Indonesian gambling (judol, judi bola, slot gacor, togel, sbobet) comment and form spam injections", CreatedAt: now,
+		},
 	}
 
 	for _, r := range builtins {

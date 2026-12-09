@@ -53,7 +53,7 @@ var scanSignatures = []sigRule{
 	// Judi Online (Judol) & SEO Spam / Cloaking
 	{
 		Name: "Judi Online Keyword / Spam Injection", Category: "judol", Severity: "high",
-		Regex: regexp.MustCompile(`(?i)(slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(hari|slot)|scatter\s*hitam|link\s*alternatif\s*(slot|togel|sbobet)|bandar\s*togel|situs\s*judi\s*(online|slot)|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan)`),
+		Regex: regexp.MustCompile(`(?i)(slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(hari|slot)|scatter\s*hitam|link\s*alternatif\s*(slot|togel|sbobet|judi)|bandar\s*(togel|bola)|situs\s*judi\s*(online|slot|bola)|judi\s*bola|taruhan\s*bola|agen\s*(bola|sbobet)|mix\s*parlay|sbobet|ibcbet|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan)`),
 	},
 	{
 		Name: "Cloaking Googlebot / Search Crawler Redirect", Category: "judol", Severity: "high",

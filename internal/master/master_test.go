@@ -537,6 +537,8 @@ func TestBuiltinPayloadsAllTheThingsRules(t *testing.T) {
 		{"ARTEX OAuth Probe", "/oauth/callback", "code=AAAA&state=notvalidb64!!", "", "", "Mozilla/5.0", "agentic_attack"},
 		{"Unsigned JWT Probe", "/api/me", "token=eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.e30.", "", "", "Mozilla/5.0", "agentic_attack"},
 		{"ARTEX LLM Output Probe", "/run", "", "cmd=Write-Output BB AAAA OKQUOTED", "", "Mozilla/5.0", "agentic_attack"},
+		{"Judol Judi Bola Comment", "/wp-comments-post.php", "", "author=spammer&comment=Daftar agen judi bola sbobet mix parlay resmi", "", "Mozilla/5.0", "judol"},
+		{"Judol Slot Gacor Comment", "/wp-comments-post.php", "", "author=spammer&comment=Main slot gacor hari ini maxwin slot link alternatif sbobet", "", "Mozilla/5.0", "judol"},
 	}
 	wantSeverity := map[string]string{
 		"rule_builtin_sqli":           "critical",
@@ -577,6 +579,7 @@ func TestBuiltinPayloadsAllTheThingsRules(t *testing.T) {
 		{"Rich HTML safe", "/wp-json/wp/v2/posts", "", `{"title":"Hello","content":"<p>Selamat datang! <a href=\"https://example.com\">Link</a></p>"}`, "", "Mozilla/5.0"},
 		{"Healthcheck", "/api/health", "", `{"status":"ok","redirect_uri":"https://example.com/callback"}`, "Referer: http://127.0.0.1:9090/", "HealthChecker/1.0"},
 		{"ACME challenge", "/.well-known/acme-challenge/token123", "", "", "", "Certbot/2.0"},
+		{"Benign gaming review comment", "/wp-comments-post.php", "", "author=player&comment=Review Protocol Zero bagus, mekanik bola dan slot inventori rapi!", "", "Mozilla/5.0"},
 	}
 	for _, c := range clean {
 		if matched, ok := eng.Match(c.path, c.query, c.body, c.header, c.ua, "198.51.100.10"); ok {
