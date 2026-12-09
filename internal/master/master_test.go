@@ -756,3 +756,54 @@ func TestAnalyticsTimeSeriesParsesGoTimestampsAndDateRange(t *testing.T) {
 		t.Fatalf("expected 1 today XSS event for custom date filter %s, got %+v", todayStr, filtered)
 	}
 }
+
+func TestRulesHashStableAcrossHitCountUpdates(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "hash.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	bundle, err := store.CreateAgent(CreateAgentParams{Name: "hash-test", Mode: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1, _, _, err := store.RulesHashForAgent(bundle.Agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.SaveTrafficEvent(shared.TrafficEvent{
+		AgentID:    bundle.Agent.ID,
+		SourceIP:   "203.0.113.5",
+		Method:     "GET",
+		Path:       "/",
+		Query:      "s=maxwin",
+		Category:   "judol",
+		Severity:   "medium",
+		Action:     "blocked",
+		RuleID:     "rule_builtin_judol_spam",
+		RuleName:   "Online Gambling (Judol / Judi Bola) Spam Injection",
+		StatusCode: 403,
+		CreatedAt:  time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h2, rules2, _, err := store.RulesHashForAgent(bundle.Agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h1 != h2 {
+		t.Fatalf("expected RulesHash to stay stable when only hit_count increments: before=%s after=%s", h1, h2)
+	}
+	var hitUpdated bool
+	for _, r := range rules2 {
+		if r.ID == "rule_builtin_judol_spam" && r.HitCount == 1 {
+			hitUpdated = true
+		}
+	}
+	if !hitUpdated {
+		t.Fatalf("expected hit_count=1 to be persisted in DB while hash stayed stable")
+	}
+}

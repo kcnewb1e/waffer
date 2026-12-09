@@ -106,7 +106,6 @@ ExecStart=/usr/local/bin/waffer-agent -config /etc/waffer/agent.json
 Restart=always
 RestartSec=5
 LimitNOFILE=65536
-Nice=10
 
 [Install]
 WantedBy=multi-user.target

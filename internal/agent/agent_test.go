@@ -868,3 +868,44 @@ func TestJudolNormalizerAndHybridClassifier(t *testing.T) {
 		}
 	}
 }
+
+func TestShadowRuleNeverShadowsBlockRule(t *testing.T) {
+	eng := NewRuleEngine()
+	// Put a newer shadow rule BEFORE active block rules (as ORDER BY created_at DESC sends)
+	eng.UpdateRules("h_shadow_order", []shared.WAFRule{
+		{
+			ID: "rule_ai_shadow_xss", Name: "Shadow XSS Probe", Category: "xss",
+			Severity: "high", Source: "ai_self_hardening", TargetField: "query",
+			Pattern: `(?i)<\s*script\b[^>]*>`, IsRegex: true, Action: "shadow", Enabled: true,
+		},
+		{
+			ID: "rule_builtin_xss", Name: "XSS Script, Event & URI Injection", Category: "xss",
+			Severity: "high", Source: "builtin", TargetField: "any",
+			Pattern: `(?i)<\s*/?\s*script\b`, IsRegex: true, Action: "block", Enabled: true,
+		},
+		{
+			ID: "rule_builtin_scanner_ua", Name: "Automated Scanner UA", Category: "scanner",
+			Severity: "medium", Source: "builtin", TargetField: "user_agent",
+			Pattern: `(?i)\bsqlmap\b`, IsRegex: true, Action: "block", Enabled: true,
+		},
+	})
+
+	// Also add an immediate shadow rule matching the same query
+	eng.AddRuleImmediate(shared.WAFRule{
+		ID: "rule_ai_immediate_shadow", Name: "Immediate Shadow", Category: "xss",
+		Severity: "high", Source: "ai_self_hardening", TargetField: "query",
+		Pattern: `(?i)alert\(1\)`, IsRegex: true, Action: "shadow", Enabled: true,
+	})
+
+	ins := NewInspector("agt_shadow", "auto", eng, nil, nil, nil)
+	blocked, rule := ins.InspectPre(RecentRequest{
+		SourceIP:  "1.2.3.4",
+		Method:    "GET",
+		Path:      "/",
+		Query:     "s=<script>alert(1)</script>",
+		UserAgent: "sqlmap/1.8",
+	}, false)
+	if !blocked || rule.Action != "block" {
+		t.Fatalf("expected active block rule to win over shadow rules, got blocked=%v rule=%+v", blocked, rule)
+	}
+}

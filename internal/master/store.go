@@ -1154,10 +1154,16 @@ func (s *Store) RulesHashForAgent(agentID string) (string, []shared.WAFRule, sha
 		}
 	}
 	allow := s.GetAllowlist()
+	// Exclude transient HitCount from rule sync hash so traffic counter updates do not force 4s regex recompiles
+	hashRules := make([]shared.WAFRule, len(rules))
+	copy(hashRules, rules)
+	for i := range hashRules {
+		hashRules[i].HitCount = 0
+	}
 	b, _ := json.Marshal(struct {
 		R []shared.WAFRule       `json:"r"`
 		A shared.AllowlistConfig `json:"a"`
-	}{R: rules, A: allow})
+	}{R: hashRules, A: allow})
 	return HashString(string(b))[:16], rules, allow, nil
 }
 

@@ -520,7 +520,7 @@ func buildPHPSensorScript(endpoint, chainPath string) string {
 	}
 
 	return fmt.Sprintf(`<?php
-// Waffer Runtime Sensor - Fail-Open (45ms timeout)
+// Waffer Runtime Sensor - Fail-Open (150ms timeout)
 if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === '.waffer-sensor.php') {
     http_response_code(404);
     exit;
@@ -590,9 +590,9 @@ define('WAFFER_SENSOR_ACTIVE', true);
         'files'   => $filesInfo,
     ]);
 
-    $fp = @stream_socket_client($endpoint, $errno, $errstr, 0.045);
+    $fp = @stream_socket_client($endpoint, $errno, $errstr, 0.150);
     if ($fp) {
-        @stream_set_timeout($fp, 0, 45000);
+        @stream_set_timeout($fp, 0, 150000);
         @fwrite($fp, $payload . "\n");
         $line = @fgets($fp, 4096);
         @fclose($fp);
@@ -661,9 +661,9 @@ define('WAFFER_SENSOR_ACTIVE', true);
                 'content_type' => $ct,
                 'resp_sample'  => substr($captured, 0, 16384),
             ]);
-            $fp2 = @stream_socket_client($endpoint, $e1, $e2, 0.045);
+            $fp2 = @stream_socket_client($endpoint, $e1, $e2, 0.100);
             if ($fp2) {
-                @stream_set_timeout($fp2, 0, 45000);
+                @stream_set_timeout($fp2, 0, 100000);
                 @fwrite($fp2, $post . "\n");
                 @fclose($fp2);
             }

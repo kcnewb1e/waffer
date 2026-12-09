@@ -105,6 +105,10 @@ func (e *RuleEngine) DemoteRuleLocal(id string) {
 	}
 }
 
+func isBlockingAction(action string) bool {
+	return action != "shadow" && action != "monitor"
+}
+
 func (e *RuleEngine) UpdateRules(hash string, list []shared.WAFRule) {
 	var compiled []compiledRule
 	for _, r := range list {
@@ -120,6 +124,10 @@ func (e *RuleEngine) UpdateRules(hash string, list []shared.WAFRule) {
 		}
 		compiled = append(compiled, compiledRule{Rule: r, Regex: rx})
 	}
+	// Evaluate enforcing block rules before monitor/shadow rules so shadow experiments never weaken active blocks.
+	sort.SliceStable(compiled, func(i, j int) bool {
+		return isBlockingAction(compiled[i].Rule.Action) && !isBlockingAction(compiled[j].Rule.Action)
+	})
 	e.mu.Lock()
 	e.hash = hash
 	e.rules = compiled
@@ -143,7 +151,12 @@ func (e *RuleEngine) AddRuleImmediate(r shared.WAFRule) {
 			return
 		}
 	}
-	e.rules = append([]compiledRule{{Rule: r, Regex: rx}}, e.rules...)
+	entry := compiledRule{Rule: r, Regex: rx}
+	if isBlockingAction(r.Action) {
+		e.rules = append([]compiledRule{entry}, e.rules...)
+		return
+	}
+	e.rules = append(e.rules, entry)
 }
 
 func (e *RuleEngine) Hash() string {
@@ -214,6 +227,13 @@ func (e *RuleEngine) MatchDetailed(reqPath, rawQuery, body, headersStr, userAgen
 	e.mu.RUnlock()
 
 	combined := reqPath + " " + rawQuery + " " + body + " " + userAgent + " " + headersStr
+	normFWCache := make(map[string]string, 4)
+	decodedCache := make(map[string]string, 4)
+	judolNormCache := make(map[string]string, 4)
+
+	var fallbackRule shared.WAFRule
+	var fallbackField, fallbackSample string
+	hasFallback := false
 
 	for _, cr := range rules {
 		r := cr.Rule
@@ -241,37 +261,73 @@ func (e *RuleEngine) MatchDetailed(reqPath, rawQuery, body, headersStr, userAgen
 		default:
 			hay = combined
 		}
+
+		matchedSample := ""
 		if cr.Regex != nil {
 			if m := cr.Regex.FindString(hay); m != "" {
-				return r, field, trunc(m, 120), true
+				matchedSample = m
 			}
-			if normFW := normalizeFullwidthAndZeroWidth(hay); normFW != hay {
-				if m := cr.Regex.FindString(normFW); m != "" {
-					return r, field, trunc(m, 120), true
+			if matchedSample == "" {
+				normFW, ok := normFWCache[field]
+				if !ok {
+					normFW = normalizeFullwidthAndZeroWidth(hay)
+					normFWCache[field] = normFW
+				}
+				if normFW != hay {
+					if m := cr.Regex.FindString(normFW); m != "" {
+						matchedSample = m
+					}
 				}
 			}
-			if decoded := decodeHTMLAndUTF7ForWAF(hay); decoded != hay {
-				if m := cr.Regex.FindString(decoded); m != "" {
-					return r, field, trunc(m, 120), true
+			if matchedSample == "" {
+				decoded, ok := decodedCache[field]
+				if !ok {
+					decoded = decodeHTMLAndUTF7ForWAF(hay)
+					decodedCache[field] = decoded
+				}
+				if decoded != hay {
+					if m := cr.Regex.FindString(decoded); m != "" {
+						matchedSample = m
+					}
 				}
 			}
-			if r.Category == "sqli" && strings.Contains(hay, "/*") {
+			if matchedSample == "" && r.Category == "sqli" && strings.Contains(hay, "/*") {
 				unwrapped := rxMySQLCondComment.ReplaceAllString(hay, " $1 ")
 				collapsedSQL := rxSQLInlineComment.ReplaceAllString(unwrapped, " ")
 				if m := cr.Regex.FindString(collapsedSQL); m != "" {
-					return r, field, trunc(m, 120), true
+					matchedSample = m
 				}
 			}
-			if r.Category == "judol" {
-				if normHay := NormalizeJudolText(hay); normHay != "" {
+			if matchedSample == "" && r.Category == "judol" {
+				normHay, ok := judolNormCache[field]
+				if !ok {
+					normHay = NormalizeJudolText(hay)
+					judolNormCache[field] = normHay
+				}
+				if normHay != "" {
 					if m := cr.Regex.FindString(normHay); m != "" {
-						return r, field, trunc(m, 120), true
+						matchedSample = m
 					}
 				}
 			}
 		} else if r.Pattern != "" && strings.Contains(strings.ToLower(hay), strings.ToLower(r.Pattern)) {
-			return r, field, trunc(r.Pattern, 120), true
+			matchedSample = r.Pattern
 		}
+
+		if matchedSample != "" {
+			if isBlockingAction(r.Action) {
+				return r, field, trunc(matchedSample, 120), true
+			}
+			if !hasFallback {
+				fallbackRule = r
+				fallbackField = field
+				fallbackSample = trunc(matchedSample, 120)
+				hasFallback = true
+			}
+		}
+	}
+	if hasFallback {
+		return fallbackRule, fallbackField, fallbackSample, true
 	}
 	return shared.WAFRule{}, "", "", false
 }

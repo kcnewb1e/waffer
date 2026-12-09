@@ -292,13 +292,19 @@ func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shar
 
 	for idx, line := range lines {
 		lineNo := idx + 1
+		var normLine string
+		normComputed := false
 		for _, sig := range scanSignatures {
 			if matchedRules[sig.Name] {
 				continue
 			}
 			loc := sig.Regex.FindStringIndex(line)
-			if loc == nil && sig.Category == "judol" {
-				if normLine := NormalizeJudolText(line); normLine != "" {
+			if loc == nil && sig.Category == "judol" && !isMinifiedJS && len(line) <= 8192 {
+				if !normComputed {
+					normLine = NormalizeJudolText(line)
+					normComputed = true
+				}
+				if normLine != "" {
 					loc = sig.Regex.FindStringIndex(normLine)
 				}
 			}

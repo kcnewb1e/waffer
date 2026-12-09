@@ -327,7 +327,10 @@ func isAllASCIIAlpha(s string) bool {
 }
 
 func tokenizeWithLeet(asciiLower string) (rawTokens []string, leetTokens []string, brandHits []string) {
-	collapsed := collapseSpacedRuns(asciiLower)
+	return tokenizeCollapsedWithLeet(collapseSpacedRuns(asciiLower))
+}
+
+func tokenizeCollapsedWithLeet(collapsed string) (rawTokens []string, leetTokens []string, brandHits []string) {
 	rawTokens = rxAlnumTokens.FindAllString(collapsed, -1)
 	if len(rawTokens) == 0 {
 		return nil, nil, nil
@@ -370,7 +373,7 @@ func NormalizeJudolText(raw string) string {
 	}
 	asciiLower := foldToASCIILower(raw)
 	collapsed := collapseSpacedRuns(asciiLower)
-	_, leetTokens, brandHits := tokenizeWithLeet(asciiLower)
+	_, leetTokens, brandHits := tokenizeCollapsedWithLeet(collapsed)
 	parts := []string{asciiLower}
 	if collapsed != asciiLower {
 		parts = append(parts, collapsed)
