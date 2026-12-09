@@ -1,206 +1,158 @@
 <div align="center">
-  <img src="web/logo.png" alt="Waffer Logo" width="84" />
+  <img src="web/logo.png" alt="Waffer Logo" width="80" />
   <h1>Waffer</h1>
-  <p><strong>Lightweight Agentic WAF &amp; Hybrid Anti-Judol Defense</strong></p>
+  <p><strong>Lightweight Agentic WAF &amp; Anti-Judol Defense</strong></p>
 
   <p>
     <img src="https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.24+" />
     <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Ready" />
-    <img src="https://img.shields.io/badge/Agent-Linux%20%7C%20macOS%20%7C%20Windows-10B981?style=flat-square" alt="Cross-Platform Agent" />
-    <img src="https://img.shields.io/badge/Severity-Bugcrowd%20VRT-EF4444?style=flat-square" alt="Bugcrowd VRT" />
+    <img src="https://img.shields.io/badge/OS-Linux%20%7C%20macOS%20%7C%20Windows-10B981?style=flat-square" alt="Cross-Platform" />
     <img src="https://img.shields.io/badge/Mode-Zero--Config%20Auto-8B5CF6?style=flat-square" alt="Zero-Config Auto" />
   </p>
 
   <p>
-    <a href="#-installation">Install</a> &bull;
-    <a href="#-architecture">Architecture</a> &bull;
-    <a href="#-detection-engine">Detection</a> &bull;
-    <a href="#-protection-workflows">Workflows</a> &bull;
-    <a href="#-configuration--dev">Config &amp; Dev</a>
+    <a href="#-minimum-specs">Specs</a> &bull;
+    <a href="#-install">Install</a> &bull;
+    <a href="#%EF%B8%8F-how-it-works">Architecture</a> &bull;
+    <a href="#%EF%B8%8F-config--dev">Config &amp; Dev</a>
   </p>
 </div>
 
 ---
 
-## ⚡ At a Glance
-
-| Module | Icon | What It Does | Action |
-| :--- | :---: | :--- | :--- |
-| **PHP Runtime Sensor** | 🛡️ | Inline IPC check on GET/POST, uploads & responses (`open_basedir` safe) | `403` Block |
-| **Access Log Watcher** | 📜 | Live `tail` on Nginx/Apache/LiteSpeed logs + burst detectors | Alert &amp; Harden |
-| **Hybrid Judol ML** | 🤖 | `15` RE2 rules + Pure-Go `char_wb`/`word`/structural logistic classifier | `403` / Monitor |
-| **Malware Scanner** | 🔍 | `fsnotify` + mtime-cached scan for webshells &amp; SEO cloaking | Finding + AI |
-| **AI Self-Hardening** | 🧠 | Synthesizes RE2 virtual patches with Circuit Breaker &amp; 7d TTL | Shadow / Arm |
-| **SQLite Retention** | 🗄️ | Auto-prunes old traffic/resolved findings + `WAL` truncate &amp; `VACUUM` | Bounded Disk |
-
----
-
-## 📋 Minimum Requirements
-
-**Target Web Server (Agent)**
-- **OS**: Linux (Ubuntu, Debian, AlmaLinux, Alpine), macOS, or Windows (64-bit / ARM64)
-- **CPU**: 1 vCPU
-- **RAM**: 512 MB (agent uses ~15 MB at runtime)
-- **Storage**: 20 MB free space (binary size ~7 MB)
-- **Web Stack**: Nginx / Apache / OpenLiteSpeed + PHP-FPM (instant `403` blocking), or any web server with access logs
-
-**Master Dashboard (Control Panel)**
-- **OS**: Linux (Docker), macOS, or Windows (Docker Desktop)
-- **CPU**: 1 vCPU
-- **RAM**: 1 GB (for Docker build) or 512 MB (pre-built binary)
-- **Storage**: 200 MB free space (with automatic SQLite cleanup)
+<table>
+<tr>
+<td width="50%">🛡️ <strong>Inline 403 Block</strong><br/>Blocks SQLi, XSS, LFI, RCE &amp; disguised spam before PHP runs</td>
+<td width="50%">🤖 <strong>Hybrid Anti-Judol ML</strong><br/>Catches brand, emoji, Unicode &amp; leetspeak spam offline in Go</td>
+</tr>
+<tr>
+<td>🔍 <strong>Live Malware &amp; Log Watch</strong><br/>Scans webshells, SEO cloaking &amp; attacker bursts in real time</td>
+<td>🧠 <strong>AI Self-Hardening</strong><br/>Auto-patches bypasses with Shadow mode, 7d TTL &amp; Circuit Breaker</td>
+</tr>
+</table>
 
 ---
 
-## 🚀 Installation
-
-![Waffer 3-Step Installation & Deployment Flow](docs/install-flow.jpg)
-
-> [!IMPORTANT]
-> Open TCP port `9090` (or `WAFFER_PORT`) on the Master host so Agents can sync rules and report events.
-
-### 1️⃣ Deploy Master (`Docker`)
+## 📋 Minimum Specs
 
 <table>
 <tr>
-<th>🐧 Linux / 🍎 macOS</th>
-<th>🪟 Windows (PowerShell)</th>
+<th width="50%">🖥️ Web Server (Agent)</th>
+<th width="50%">🐳 Dashboard Server (Master)</th>
 </tr>
 <tr>
 <td>
 
-```bash
-git clone https://github.com/kcnewb1e/waffer.git && cd waffer
-chmod +x install-master.sh && ./install-master.sh
-```
+- **OS**: Linux, macOS, or Windows (64-bit / ARM64)
+- **CPU**: `1 vCPU`
+- **RAM**: `512 MB` (uses `~15 MB` at runtime)
+- **Disk**: `20 MB` free (`~7 MB` binary)
+- **Stack**: Nginx / Apache / LiteSpeed + PHP-FPM (`403` block), or any access log stack
 
 </td>
 <td>
 
-```powershell
-git clone https://github.com/kcnewb1e/waffer.git; cd waffer
-.\install-master.ps1
-```
+- **OS**: Linux (Docker), macOS, or Windows
+- **CPU**: `1 vCPU`
+- **RAM**: `1 GB` (Docker build) / `512 MB` (binary)
+- **Disk**: `200 MB` free (auto-prunes old logs)
+- **Port**: Open TCP `9090` for Agent sync
 
 </td>
 </tr>
 </table>
 
-<details>
-<summary>⚙️ Manual <code>.env</code> Setup (Custom Domain / HTTPS)</summary>
+---
+
+## 🚀 Install
+
+![Waffer 3-Step Install Flow](docs/install-flow.jpg)
+
+**1️⃣ Master (`Docker`)**
 
 ```bash
-cp .env.example .env
-# Edit WAFFER_PUBLIC_URL & WAFFER_SESSION_SECRET in .env
-mkdir -p data && docker compose up -d --build
+# 🐧 Linux / 🍎 macOS                              # 🪟 Windows (PowerShell)
+git clone https://github.com/kcnewb1e/waffer.git    git clone https://github.com/kcnewb1e/waffer.git
+cd waffer && chmod +x install-master.sh             cd waffer; .\install-master.ps1
+./install-master.sh
 ```
 
-</details>
+**2️⃣ Dashboard**
 
-### 2️⃣ Setup Panel &amp; Create Agent
+`🌐 http://YOUR-MASTER-IP:9090` ➔ `🔐 Set Admin Password` ➔ `➕ Agents ➔ + Add New Agent`
 
-```text
-🌐 http://YOUR-MASTER-IP:9090  ──▶  🔐 Set Admin Password + Public URL  ──▶  ➕ Agents ──▶ + Add New Agent
-```
-
-### 3️⃣ Install Agent on Target Server
-
-| OS | One-Line Command | Runtime |
-| :--- | :--- | :--- |
-| 🐧 **Linux** | `curl -sSL https://your-master/install/<token>.sh \| sudo bash` | `systemd` + `journald` (or `logrotate`) |
-| 🍎 **macOS** | `curl -sSL https://your-master/install/<token>.sh \| sudo bash` | `launchd` service |
-| 🪟 **Windows** | `irm https://your-master/install/<token>.ps1 \| iex` | Task Scheduler (`WafferAgent`) |
-
-### 4️⃣ Connect External AI (Optional)
-
-```text
-⚙️ Settings ──▶ 🤖 External AI Engine & Budget ──▶ 🔑 Paste API Key ──▶ ⚡ Test AI Connection
-```
-
-| Provider | Default Model | Notes |
-| :--- | :--- | :--- |
-| 🟢 **Google Gemini** | `gemini-2.5-flash` | Fast &amp; low-cost default |
-| 🔵 **OpenAI** | `gpt-4o-mini` | Standard OpenAI Chat Completions |
-| 🟣 **Anthropic Claude** | `claude-3-5-haiku-latest` | Anthropic Messages API |
-| 🟠 **Custom OpenAI-Compatible** | Any model name | Set **Custom Base URL** (Ollama, OpenRouter, Groq, vLLM) |
-
-> [!TIP]
-> **API keys stay exclusively on the Master server** (never deployed to target web servers). Enable **autonomous AI self-hardening**, keep **Auto-enforce** unchecked at first to observe new rules safely in `Shadow` mode, and set your **Daily AI Call Budget** (`1-10000`, default `100`). Even without an API key, Waffer still runs its 15 RE2 rules, Pure-Go ML Judol classifier, and deterministic self-hardening locally.
-
-<details>
-<summary>🔄 Upgrade Master &amp; Agents / Health Check</summary>
+**3️⃣ Agent (on Target Web Server)**
 
 ```bash
-# Master server
-git pull origin main && docker compose up -d --build
+# 🐧 Linux / 🍎 macOS
+curl -sSL https://your-master/install/<token>.sh | sudo bash
 
-# Target Linux agent (verify & swap binary atomically)
-curl -fsSL https://your-master/downloads/waffer-agent-linux-amd64 -o /usr/local/bin/waffer-agent.tmp \
-  && chmod +x /usr/local/bin/waffer-agent.tmp \
-  && mv /usr/local/bin/waffer-agent.tmp /usr/local/bin/waffer-agent \
-  && systemctl restart waffer-agent
-
-systemctl status waffer-agent --no-pager
+# 🪟 Windows (PowerShell)
+irm https://your-master/install/<token>.ps1 | iex
 ```
 
-</details>
+**4️⃣ External AI (Optional)**
+
+`⚙️ Settings` ➔ `🤖 External AI Engine` ➔ `🔑 Paste Key` ➔ `⚡ Test AI Connection`
+
+| 🟢 Gemini | 🔵 OpenAI | 🟣 Claude | 🟠 Custom OpenAI-Compatible |
+| :--- | :--- | :--- | :--- |
+| `gemini-2.5-flash` | `gpt-4o-mini` | `claude-3-5-haiku-latest` | Ollama, OpenRouter, Groq, vLLM (`Custom Base URL`) |
+
+> 🔑 API keys stay only on **Master**. Without a key, Waffer still runs `15` RE2 rules &amp; the Pure-Go ML Judol engine locally.
 
 ---
 
-## 🏗️ Architecture
+## 🏗️ How It Works
 
 ![Waffer Architecture](docs/architecture.jpg)
 
----
+![Waffer Detection Engine](docs/judol-hybrid-engine.jpg)
 
-## 🎯 Detection Engine
+<p align="center">
+  💉 <strong>SQLi / XSS / LFI / RCE</strong> &nbsp;&bull;&nbsp;
+  🎰 <strong>Brand &amp; Unicode Judol</strong> &nbsp;&bull;&nbsp;
+  🐚 <strong>Webshells &amp; Cloaking</strong> &nbsp;&bull;&nbsp;
+  🕵️ <strong>Scanners &amp; Agentic Probes</strong>
+</p>
 
-![Waffer Hybrid Judol & Anti-Evasion Detection Engine](docs/judol-hybrid-engine.jpg)
-
-| Threat Class | Normalization &amp; Coverage |
-| :--- | :--- |
-| 💉 **SQLi / XSS / LFI / RCE** | Double URL, JSON `\u00XX`, HTML entity, UTF-7, `/*!50000*/`, `/**/` unwrap |
-| 🎰 **Judol &amp; Brand Spam** | Math/Small-Caps/Canadian-Syllabics/Cyrillic fold, spaced-run, leetspeak, Pure-Go ML |
-| 🕵️ **Agentic &amp; Scanners** | `sqlmap` / `nuclei` / `artex-*`, `alg=none` JWT, UA-rotation &amp; 4xx bursts |
-| 🐚 **Webshells &amp; Cloaking** | PHP/ASP.NET/Node upload traps + SHA-256 cached AI triage |
-
----
-
-## 🔄 Protection Workflows
-
-| Request Inspection &amp; Anti-Evasion | AI Self-Hardening &amp; Guardrails |
+| 🛡️ Request Pipeline | 🧠 AI Self-Hardening |
 | :---: | :---: |
-| ![Request Inspection Pipeline](docs/flow-defense-pipeline.jpg) | ![AI Self-Hardening Guardrails](docs/flow-self-hardening.jpg) |
-| `Allowlist/Dedup` ➔ `Decode/Fold` ➔ `RE2 + ML` ➔ `403 / Monitor` | `Anomaly` ➔ `Dedup/Budget` ➔ `AI RE2 Patch` ➔ `7d TTL + Circuit Breaker` |
+| ![Request Pipeline](docs/flow-defense-pipeline.jpg) | ![AI Self-Hardening](docs/flow-self-hardening.jpg) |
 
 ---
 
-## ⚙️ Configuration &amp; Dev
+## ⚙️ Config &amp; Dev
 
 <details>
-<summary>🗄️ Environment Variables &amp; SQLite Auto-Retention</summary>
+<summary>🔧 <strong>Env Vars, Auto-Retention, Upgrades &amp; Local Build</strong></summary>
+
+**Environment Variables ([`.env.example`](.env.example))**
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `WAFFER_PORT` | `9090` | Master HTTP port |
-| `WAFFER_PUBLIC_URL` | - | Base URL embedded in Agent installers |
-| `WAFFER_SESSION_SECRET` | `auto` | HMAC cookie secret |
-| `WAFFER_ADMIN_PASS` | - | Optional initial password on first boot |
-| `WAFFER_TRAFFIC_RETENTION_DAYS` | `14` | Max age of `traffic_events` |
-| `WAFFER_TRAFFIC_MAX_ROWS` | `50000` | Row cap for `traffic_events` |
-| `WAFFER_FINDINGS_RETENTION_DAYS` | `30` | Max age of non-`open` `findings` (`open` kept) |
-| `WAFFER_FINDINGS_MAX_ROWS` | `20000` | Row cap for `findings` (`open` prioritized) |
+| `WAFFER_PUBLIC_URL` | - | Public URL for generated Agent installers |
+| `WAFFER_TRAFFIC_RETENTION_DAYS` / `MAX_ROWS` | `14` / `50000` | Auto-prune old `traffic_events` |
+| `WAFFER_FINDINGS_RETENTION_DAYS` / `MAX_ROWS` | `30` / `20000` | Auto-prune non-`open` `findings` (`open` kept) |
 
-</details>
-
-<details>
-<summary>🛠️ Local Development &amp; Offline Model Training</summary>
-
+**Upgrade Master &amp; Linux Agent**
 ```bash
-go test -count=1 -v ./...          # Run all Go unit & integration tests
-make build-all                     # Build Master + Linux/macOS/Windows binaries
-make run-master                    # Run Master locally
-python3 scripts/train_judol_model.py  # Re-train & export Pure-Go Judol weights
+# Master
+git pull origin main && docker compose up -d --build
+
+# Agent (or re-run your Step 3 one-liner)
+curl -fsSL https://your-master/downloads/waffer-agent-linux-amd64 -o /usr/local/bin/waffer-agent.tmp \
+  && chmod +x /usr/local/bin/waffer-agent.tmp \
+  && mv /usr/local/bin/waffer-agent.tmp /usr/local/bin/waffer-agent \
+  && systemctl restart waffer-agent
+```
+
+**Local Development**
+```bash
+go test -count=1 -v ./...             # Run tests
+make build-all                        # Cross-compile Master + Agents
+python3 scripts/train_judol_model.py  # Re-train Pure-Go Judol weights
 ```
 
 </details>
