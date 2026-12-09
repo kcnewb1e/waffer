@@ -37,12 +37,18 @@
 
 ## 📋 Minimum Requirements
 
-| Component | Supported OS &amp; Stack | Minimum Spec | Footprint |
-| :--- | :--- | :--- | :--- |
-| 🖥️ **Target Web Server** (`Agent`) | **Linux** (`amd64`/`arm64`), **macOS**, **Windows** | `1 vCPU`, `512 MB RAM`, `~20 MB` disk | `6.8-7.5 MB` static binary, `~15 MB` RAM |
-| 🛡️ **Inline `403` Block** | Nginx / Apache / OpenLiteSpeed + **PHP-FPM** | Auto-configured via `auto_prepend_file` | Local TCP IPC (`127.0.0.1:19876`) |
-| 📜 **Log &amp; File Protection** | Any stack (Nginx, Apache, Node, Python, Go) | Read access to webroot &amp; `access.log` | `fsnotify` + mtime-cached scan |
-| 🐳 **Master Panel** (`Control Plane`) | **Linux** (Docker) / **macOS** / **Windows** | `1 vCPU`, `1 GB RAM` (Docker build) or `512 MB` (binary) | `11 MB` binary + embedded SQLite |
+**Target Web Server (Agent)**
+- **OS**: Linux (Ubuntu, Debian, AlmaLinux, Alpine), macOS, or Windows (64-bit / ARM64)
+- **CPU**: 1 vCPU
+- **RAM**: 512 MB (agent uses ~15 MB at runtime)
+- **Storage**: 20 MB free space (binary size ~7 MB)
+- **Web Stack**: Nginx / Apache / OpenLiteSpeed + PHP-FPM (instant `403` blocking), or any web server with access logs
+
+**Master Dashboard (Control Panel)**
+- **OS**: Linux (Docker), macOS, or Windows (Docker Desktop)
+- **CPU**: 1 vCPU
+- **RAM**: 1 GB (for Docker build) or 512 MB (pre-built binary)
+- **Storage**: 200 MB free space (with automatic SQLite cleanup)
 
 ---
 
