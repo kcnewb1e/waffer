@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -853,12 +854,36 @@ func TestJudolNormalizerAndHybridClassifier(t *testing.T) {
 		}
 	}
 
-	// 3. Clean business/tech/gaming traffic must NEVER be blocked
+	// 2b. Modern brand-name + fancy Unicode + emoji spam (search & comment form)
+	modernSpamPayloads := []string{
+		"𝐈𝐍𝐓€𝐑𝐖𝐈𝐍_✭❤️ kehadiranmu selalu ada",
+		"dikaasi JP paus @YAYAWIN38 ⚡",
+		"veryy_good bestiee💕💕WAWAWIN68🙄🙄",
+		"ꜱᴀɴɢʀᴀᴊᴏ tetap pilihan",
+		"Kumis5l0t Meledak terus",
+		"@MACANPLAY Gasskeun lagih",
+		"Gara gw main di Medeᔰᗱ, sekarang terwujud juga impian gw",
+	}
+	for _, p := range modernSpamPayloads {
+		if blocked, rule := ins.InspectPre(RecentRequest{
+			SourceIP:   "203.0.113.15",
+			Method:     "POST",
+			Path:       "/wp-comments-post.php",
+			BodySample: "comment=" + p + "&author=user1&email=user1@example.com&comment_post_ID=1",
+		}, false); !blocked || rule.Category != "judol" {
+			t.Fatalf("expected modern brand spam %q in comment form to be blocked, got blocked=%v rule=%+v", p, blocked, rule)
+		}
+	}
+
+	// 3. Clean business/tech/gaming/social traffic must NEVER be blocked
 	cleanPayloads := []string{
 		"comment=deposit minimal 50rb untuk member baru toko online kami",
 		"comment=Review Protocol Zero bagus, mekanik bola dan slot inventori mantap!",
 		"comment=Pakai php82, nginx, dan docker compose port8080 di server linux",
 		"comment=Silakan daftar sekarang untuk mengikuti webinar <user@example.com>",
+		"comment=Mantap banget artikelnya kak! 🔥👍 sangat membantu untuk belajar golang&author=Budi&email=budi@example.com&comment_post_ID=12",
+		"comment=Terima kasih @admin sudah balas tiket support #1234 dengan cepat&author=Siti&email=siti@example.com",
+		"comment=Update v2026 rilis hari ini, perbaikan bug pada modul autentikasi oauth2&author=Dev",
 	}
 	for _, p := range cleanPayloads {
 		if blocked, rule := ins.InspectPre(RecentRequest{
@@ -869,6 +894,47 @@ func TestJudolNormalizerAndHybridClassifier(t *testing.T) {
 		}, false); blocked {
 			t.Fatalf("clean web comment %q was falsely blocked by %+v", p, rule)
 		}
+	}
+}
+
+func TestJudolDatasetCoverage(t *testing.T) {
+	f, err := os.Open("../../data/judol-dataset.csv")
+	if err != nil {
+		t.Skipf("dataset not present: %v", err)
+	}
+	defer f.Close()
+	r := csv.NewReader(f)
+	records, err := r.ReadAll()
+	if err != nil {
+		t.Fatalf("read csv: %v", err)
+	}
+	var spamTotal, spamBlocked, cleanTotal, cleanBlocked int
+	for _, row := range records[1:] {
+		if len(row) < 2 {
+			continue
+		}
+		res := EvaluateJudolScore(row[0])
+		if strings.TrimSpace(row[1]) == "1" {
+			spamTotal++
+			if res.Verdict == "block" {
+				spamBlocked++
+			}
+		} else {
+			cleanTotal++
+			if res.Verdict == "block" {
+				cleanBlocked++
+			}
+		}
+	}
+	recall := float64(spamBlocked) / float64(spamTotal)
+	fpr := float64(cleanBlocked) / float64(cleanTotal)
+	t.Logf("Go EvaluateJudolScore on dataset: spam_blocked=%d/%d (%.1f%%), clean_fp=%d/%d (%.1f%%)",
+		spamBlocked, spamTotal, recall*100, cleanBlocked, cleanTotal, fpr*100)
+	if recall < 0.90 {
+		t.Fatalf("expected spam recall >= 90%%, got %.1f%% (%d/%d)", recall*100, spamBlocked, spamTotal)
+	}
+	if fpr > 0.03 {
+		t.Fatalf("expected clean FPR <= 3%%, got %.1f%% (%d/%d)", fpr*100, cleanBlocked, cleanTotal)
 	}
 }
 

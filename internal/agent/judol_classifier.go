@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"math"
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode"
@@ -213,6 +215,67 @@ func foldHomoglyphRune(r rune) rune {
 		return 'x'
 	case 'у', 'У':
 		return 'y'
+	// Small Caps, Canadian Syllabics & currency confusables seen in brand spam
+	case 'ꜱ':
+		return 's'
+	case 'ᴀ':
+		return 'a'
+	case 'ʙ':
+		return 'b'
+	case 'ᴄ':
+		return 'c'
+	case 'ᴅ':
+		return 'd'
+	case 'ᴇ':
+		return 'e'
+	case 'ꜰ':
+		return 'f'
+	case 'ɢ':
+		return 'g'
+	case 'ʜ':
+		return 'h'
+	case 'ɪ':
+		return 'i'
+	case 'ᴊ':
+		return 'j'
+	case 'ᴋ':
+		return 'k'
+	case 'ʟ':
+		return 'l'
+	case 'ᴍ', 'ᗰ':
+		return 'm'
+	case 'ɴ', 'ᑎ':
+		return 'n'
+	case 'ᴏ':
+		return 'o'
+	case 'ᴘ', 'ᑭ':
+		return 'p'
+	case 'ʀ', 'ᖇ':
+		return 'r'
+	case 'ᴛ':
+		return 't'
+	case 'ᴜ':
+		return 'u'
+	case 'ᴠ':
+		return 'v'
+	case 'ᴡ', 'ᗯ':
+		return 'w'
+	case 'ʏ':
+		return 'y'
+	case 'ᴢ', 'ᘔ':
+		return 'z'
+	case 'ᗩ':
+		return 'a'
+	case 'ᑕ':
+		return 'c'
+	case 'ᒪ':
+		return 'l'
+	case 'ᔰ':
+		return 's'
+	case 'ᗱ', '€', '£':
+		return 'e'
+	case '¥':
+		return 'y'
 	}
 	return r
 }
@@ -403,11 +466,69 @@ func NormalizeJudolText(raw string) string {
 	return strings.Join(parts, " ")
 }
 
-// EvaluateJudolScore runs Pure-Go multi-signal classification on normalized text.
+// EvaluateJudolScore runs Pure-Go multi-signal classification (heuristic + generalized n-gram ML) on normalized text.
 func EvaluateJudolScore(raw string) JudolScoreResult {
+	candidates := extractJudolCandidates(raw)
+	best := evaluateJudolCandidate(raw)
+	if len(candidates) > 0 {
+		for _, c := range candidates {
+			res := evaluateJudolCandidate(c)
+			if verdictRank(res.Verdict) > verdictRank(best.Verdict) ||
+				(verdictRank(res.Verdict) == verdictRank(best.Verdict) && res.Score > best.Score) {
+				best = res
+			}
+		}
+	}
+	return best
+}
+
+func verdictRank(v string) int {
+	switch v {
+	case "block":
+		return 2
+	case "monitor":
+		return 1
+	default:
+		return 0
+	}
+}
+
+var ignoredFormFields = map[string]bool{
+	"email": true, "mail": true, "e-mail": true,
+	"comment_post_id": true, "comment_parent": true,
+	"wp_http_referer": true, "redirect_to": true,
+	"nonce": true, "_wpnonce": true, "submit": true,
+	"action": true, "id": true, "page": true,
+}
+
+func extractJudolCandidates(raw string) []string {
+	if !strings.Contains(raw, "=") {
+		return nil
+	}
+	vals, err := url.ParseQuery(raw)
+	if err != nil || len(vals) == 0 {
+		return nil
+	}
+	var out []string
+	for k, vs := range vals {
+		if ignoredFormFields[strings.ToLower(strings.TrimSpace(k))] {
+			continue
+		}
+		for _, v := range vs {
+			v = strings.TrimSpace(v)
+			if v != "" {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
+}
+
+func evaluateJudolCandidate(raw string) JudolScoreResult {
 	asciiLower := foldToASCIILower(raw)
 	rawTokens, leetTokens, brandHits := tokenizeWithLeet(asciiLower)
-	if len(rawTokens) == 0 {
+	mlProb := scoreJudolML(raw)
+	if len(rawTokens) == 0 && mlProb < 0.38 {
 		return JudolScoreResult{Verdict: "clean", Normalized: asciiLower}
 	}
 
@@ -465,8 +586,20 @@ func EvaluateJudolScore(raw string) JudolScoreResult {
 	verdict := "clean"
 	if score >= 4.5 && len(signals) >= 2 {
 		verdict = "block"
+	} else if mlProb >= 0.50 {
+		verdict = "block"
+		addSig("ml:judol", 0)
+		if score < 4.5 {
+			score = 4.5 + (mlProb-0.50)*4.0
+		}
 	} else if score >= 3.2 && len(signals) >= 2 {
 		verdict = "monitor"
+	} else if mlProb >= 0.38 {
+		verdict = "monitor"
+		addSig("ml:judol_suspect", 0)
+		if score < 3.2 {
+			score = 3.2 + (mlProb-0.38)*5.0
+		}
 	}
 	return JudolScoreResult{
 		Score:      score,
@@ -474,4 +607,185 @@ func EvaluateJudolScore(raw string) JudolScoreResult {
 		Verdict:    verdict,
 		Normalized: strings.Join(leetTokens, " "),
 	}
+}
+
+var (
+	rxAtMention = regexp.MustCompile(`(?:^|[\s(\[{"'.,!?])@([a-z0-9_]{3,})`)
+	rxAtDigits  = regexp.MustCompile(`(?:^|[\s(\[{"'.,!?])@([a-z0-9_]*[0-9]{2,})`)
+)
+
+func isFancyJudolRune(r rune) bool {
+	if (r >= 0x1D400 && r <= 0x1D7FF) || (r >= 0x1D00 && r <= 0x1D2F) || (r >= 0x1400 && r <= 0x167F) || (r >= 0xFF01 && r <= 0xFF5E) {
+		return true
+	}
+	switch r {
+	case 'ꜱ', 'ᴀ', 'ʙ', 'ᴄ', 'ᴅ', 'ᴇ', 'ꜰ', 'ɢ', 'ʜ', 'ɪ', 'ᴊ', 'ᴋ', 'ʟ', 'ᴍ', 'ɴ', 'ᴏ', 'ᴘ', 'ʀ', 'ᴛ', 'ᴜ', 'ᴠ', 'ᴡ', 'ʏ', 'ᴢ':
+		return true
+	}
+	return false
+}
+
+func isConfusableCyrillicRune(r rune) bool {
+	switch r {
+	case 'ѕ', 'і', 'ј', 'а', 'е', 'о', 'р', 'с', 'х', 'у', 'к', 'м', 'в', 'н', 'т',
+		'Ѕ', 'І', 'Ј', 'А', 'Е', 'О', 'Р', 'С', 'Х', 'У', 'К', 'М', 'В', 'Н', 'Т':
+		return true
+	}
+	return false
+}
+
+func isEmojiJudolRune(r rune) bool {
+	if r >= 0x1F000 {
+		return true
+	}
+	switch r {
+	case '💕', '❤', '⚡', '✨', '🔥', '🎰', '💰', '🎲', '🏆', '💎', '🍒', '🍋', '⭐', '🖤', '☺', '🤭', '🗿', '✅', '🙏', '😍', '👍', '💯':
+		return true
+	}
+	return false
+}
+
+func hasAlphaAndLeetDigit(tok string) bool {
+	hasAlpha, hasLeetDigit := false, false
+	for i := 0; i < len(tok); i++ {
+		c := tok[i]
+		if c >= 'a' && c <= 'z' {
+			hasAlpha = true
+		} else if c == '0' || c == '1' || c == '3' || c == '4' || c == '5' || c == '7' {
+			hasLeetDigit = true
+		}
+	}
+	return hasAlpha && hasLeetDigit
+}
+
+func scoreJudolML(raw string) float64 {
+	if raw == "" {
+		return 0
+	}
+	asciiLower := foldToASCIILower(raw)
+	collapsed := collapseSpacedRuns(asciiLower)
+	rawTokens := rxAlnumTokens.FindAllString(collapsed, -1)
+
+	// Structural features (matches scripts/train_judol_model.py struct_feats)
+	var hasBrand, hasLeet bool
+	for _, tok := range rxAlnumTokens.FindAllString(asciiLower, -1) {
+		isBrand := rxBrandDigits.MatchString(tok) && !benignAlnumTokens[tok]
+		if isBrand {
+			hasBrand = true
+		}
+		if hasAlphaAndLeetDigit(tok) && !isBrand && !benignAlnumTokens[tok] {
+			hasLeet = true
+		}
+	}
+	hasAtBrand := rxAtMention.MatchString(asciiLower)
+	hasAtDigits := rxAtDigits.MatchString(asciiLower)
+
+	var hasFancy, hasConf bool
+	var emojiCnt, visCnt int
+	for _, r := range raw {
+		if isFancyJudolRune(r) {
+			hasFancy = true
+		}
+		if isConfusableCyrillicRune(r) {
+			hasConf = true
+		}
+		if isEmojiJudolRune(r) {
+			emojiCnt++
+		}
+		if !unicode.IsSpace(r) {
+			visCnt++
+		}
+	}
+	emojiRatio := 0.0
+	if visCnt > 0 {
+		emojiRatio = float64(emojiCnt) / float64(visCnt)
+	}
+
+	b2f := func(b bool) float64 {
+		if b {
+			return 1.0
+		}
+		return 0.0
+	}
+	sf := [10]float64{
+		b2f(hasBrand),
+		b2f(hasAtBrand),
+		b2f(hasAtDigits),
+		b2f(hasFancy),
+		b2f(hasConf),
+		b2f(emojiCnt >= 2),
+		b2f(emojiRatio >= 0.12),
+		b2f(hasLeet),
+		b2f(hasBrand && emojiCnt >= 1),
+		b2f(hasFancy && emojiCnt >= 1),
+	}
+
+	// Build normalized + leet token stream
+	allToks := make([]string, 0, len(rawTokens)*2)
+	allToks = append(allToks, rawTokens...)
+	for _, tok := range rawTokens {
+		if hasAlphaAndLeetDigit(tok) {
+			allToks = append(allToks, leetFoldToken(tok))
+		} else {
+			allToks = append(allToks, tok)
+		}
+	}
+
+	// Char wb n-grams (3..5) with sublinear TF + L2 norm
+	charCounts := make(map[string]int, len(allToks)*6)
+	for _, tok := range allToks {
+		padded := " " + tok + " "
+		for n := 3; n <= 5; n++ {
+			for i := 0; i+n <= len(padded); i++ {
+				gram := padded[i : i+n]
+				if _, ok := judolModelCharWeights[gram]; ok {
+					charCounts[gram]++
+				}
+			}
+		}
+	}
+	var charNormSq, charDot float64
+	for gram, cnt := range charCounts {
+		tf := 1.0 + math.Log(float64(cnt))
+		charNormSq += tf * tf
+		charDot += tf * judolModelCharWeights[gram]
+	}
+
+	// Word 1..2-grams (len >= 2) with sublinear TF + L2 norm
+	wordToks := make([]string, 0, len(allToks))
+	for _, tok := range allToks {
+		if len(tok) >= 2 {
+			wordToks = append(wordToks, tok)
+		}
+	}
+	wordCounts := make(map[string]int, len(wordToks)*2)
+	for i, w := range wordToks {
+		if _, ok := judolModelWordWeights[w]; ok {
+			wordCounts[w]++
+		}
+		if i+1 < len(wordToks) {
+			bi := w + " " + wordToks[i+1]
+			if _, ok := judolModelWordWeights[bi]; ok {
+				wordCounts[bi]++
+			}
+		}
+	}
+	var wordNormSq, wordDot float64
+	for gram, cnt := range wordCounts {
+		tf := 1.0 + math.Log(float64(cnt))
+		wordNormSq += tf * tf
+		wordDot += tf * judolModelWordWeights[gram]
+	}
+
+	logit := judolModelIntercept
+	if charNormSq > 0 {
+		logit += charDot / math.Sqrt(charNormSq)
+	}
+	if wordNormSq > 0 {
+		logit += wordDot / math.Sqrt(wordNormSq)
+	}
+	for i := 0; i < 10; i++ {
+		logit += sf[i] * judolModelStructWeights[i]
+	}
+	return 1.0 / (1.0 + math.Exp(-logit))
 }
