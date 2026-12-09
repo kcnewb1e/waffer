@@ -115,6 +115,20 @@ EOF_SVC
   systemctl restart waffer-agent
   echo "[4/4] Service waffer-agent aktif via systemd."
 else
+  if [ -d /etc/logrotate.d ]; then
+    cat > /etc/logrotate.d/waffer-agent <<'EOF_LOGROTATE'
+/var/log/waffer-agent.log {
+  daily
+  rotate 7
+  maxsize 20M
+  missingok
+  notifempty
+  compress
+  delaycompress
+  copytruncate
+}
+EOF_LOGROTATE
+  fi
   pkill -f "waffer-agent -config" >/dev/null 2>&1 || true
   nohup "$BIN_PATH" -config "$CONF_DIR/agent.json" >/var/log/waffer-agent.log 2>&1 &
   echo "[4/4] Agent berjalan di background (log: /var/log/waffer-agent.log)."

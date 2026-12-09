@@ -3,6 +3,7 @@ package master
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -813,5 +814,116 @@ func TestRulesHashStableAcrossHitCountUpdates(t *testing.T) {
 	}
 	if !hitUpdated {
 		t.Fatalf("expected hit_count=1 to be persisted in DB while hash stayed stable")
+	}
+}
+
+func TestStorePruneOldDataRetentionAndAuditChain(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "prune.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	bundle, err := store.CreateAgent(CreateAgentParams{Name: "prune-test", Mode: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agID := bundle.Agent.ID
+	now := time.Now().UTC()
+	oldTime := now.AddDate(0, 0, -45)
+
+	// 1. Insert 1 aged traffic event + 4 recent events (cap = 2)
+	for i, ts := range []time.Time{oldTime, now.Add(-3 * time.Minute), now.Add(-2 * time.Minute), now.Add(-1 * time.Minute), now} {
+		if err := store.SaveTrafficEvent(shared.TrafficEvent{
+			ID:        fmt.Sprintf("trf_%d", i),
+			AgentID:   agID,
+			SourceIP:  "203.0.113.9",
+			Method:    "GET",
+			Path:      "/",
+			Category:  "xss",
+			Severity:  "high",
+			Action:    "blocked",
+			CreatedAt: ts,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 2. Insert 1 aged open finding (must survive) and 1 aged resolved finding (must be pruned)
+	if _, _, err := store.SaveFindingWithOutcome(shared.Finding{
+		ID:          "fnd_open_old",
+		AgentID:     agID,
+		Category:    "webshell",
+		Severity:    "critical",
+		FilePath:    "/var/www/shell.php",
+		FileHash:    "h1",
+		RuleMatched: "eval_post",
+		Status:      "open",
+		DetectedAt:  oldTime,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.SaveFindingWithOutcome(shared.Finding{
+		ID:          "fnd_resolved_old",
+		AgentID:     agID,
+		Category:    "judol",
+		Severity:    "medium",
+		FilePath:    "/var/www/old.php",
+		FileHash:    "h2",
+		RuleMatched: "gacor",
+		Status:      "resolved",
+		DetectedAt:  oldTime,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Aged incident, notification, ai_usage, plus audit log
+	if err := store.SaveBypassIncident(shared.BypassIncident{
+		ID: "inc_old", AgentID: agID, TriggerType: "xss", SourceIP: "1.2.3.4", Method: "GET", Path: "/", DetectedAt: oldTime,
+	}, "summary", "", "local"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveNotification(shared.NotificationEvent{
+		ID: "ntf_old", Type: "traffic", Severity: "high", AgentID: agID, Title: "old", Message: "old", CreatedAt: oldTime,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO ai_usage(day, calls) VALUES (?, ?)`, oldTime.Format("2006-01-02"), 5); err != nil {
+		t.Fatal(err)
+	}
+	store.RecordAudit("admin", "test_prune", agID, "retention check")
+
+	stats, err := store.PruneOldData(RetentionPolicy{
+		TrafficMaxAgeDays:   14,
+		TrafficMaxRows:      2,
+		FindingsMaxAgeDays:  30,
+		FindingsMaxRows:     100,
+		IncidentsMaxAgeDays: 30,
+		IncidentsMaxRows:    100,
+		NotifsMaxAgeDays:    14,
+		NotifsMaxRows:       100,
+		AIUsageMaxAgeDays:   30,
+	})
+	if err != nil {
+		t.Fatalf("PruneOldData failed: %v", err)
+	}
+	if stats.TrafficDeleted != 3 {
+		t.Fatalf("expected 3 traffic rows deleted (1 aged + 2 over cap), got %d", stats.TrafficDeleted)
+	}
+	if stats.FindingsDeleted != 1 || stats.IncidentsDeleted != 1 || stats.NotifsDeleted != 1 || stats.AIUsageDeleted != 1 {
+		t.Fatalf("unexpected prune counts: %+v", stats)
+	}
+
+	remTraffic, err := store.ListTrafficEvents(agID, "", "", 50)
+	if err != nil || len(remTraffic) != 2 {
+		t.Fatalf("expected 2 newest traffic events remaining, got %d (err=%v)", len(remTraffic), err)
+	}
+	remFindings, err := store.ListFindings(agID, "", "", 50)
+	if err != nil || len(remFindings) != 1 || remFindings[0].ID != "fnd_open_old" {
+		t.Fatalf("expected aged open finding to survive pruning, got %+v (err=%v)", remFindings, err)
+	}
+	audits, chainValid, err := store.ListAuditLogs(20)
+	if err != nil || !chainValid || len(audits) == 0 {
+		t.Fatalf("expected valid audit chain after pruning, valid=%v len=%d err=%v", chainValid, len(audits), err)
 	}
 }

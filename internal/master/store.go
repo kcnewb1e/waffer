@@ -1532,3 +1532,168 @@ func (s *Store) GetAnalytics(q AnalyticsQuery) (*AnalyticsResponse, error) {
 
 	return resp, nil
 }
+
+// RetentionPolicy bounds high-volume SQLite tables so disk usage stays predictable under request floods.
+type RetentionPolicy struct {
+	TrafficMaxAgeDays   int
+	TrafficMaxRows      int
+	FindingsMaxAgeDays  int // Applies to non-open findings (resolved, false_positive, ai_safe)
+	FindingsMaxRows     int
+	IncidentsMaxAgeDays int
+	IncidentsMaxRows    int
+	NotifsMaxAgeDays    int
+	NotifsMaxRows       int
+	AIUsageMaxAgeDays   int
+}
+
+type PruneStats struct {
+	TrafficDeleted   int64
+	FindingsDeleted  int64
+	IncidentsDeleted int64
+	NotifsDeleted    int64
+	AIUsageDeleted   int64
+	Vacuumed         bool
+}
+
+func (p PruneStats) TotalDeleted() int64 {
+	return p.TrafficDeleted + p.FindingsDeleted + p.IncidentsDeleted + p.NotifsDeleted + p.AIUsageDeleted
+}
+
+func DefaultRetentionPolicy() RetentionPolicy {
+	return RetentionPolicy{
+		TrafficMaxAgeDays:   14,
+		TrafficMaxRows:      50000,
+		FindingsMaxAgeDays:  30,
+		FindingsMaxRows:     20000,
+		IncidentsMaxAgeDays: 30,
+		IncidentsMaxRows:    5000,
+		NotifsMaxAgeDays:    14,
+		NotifsMaxRows:       1000,
+		AIUsageMaxAgeDays:   90,
+	}
+}
+
+func normalizeRetentionPolicy(p RetentionPolicy) RetentionPolicy {
+	d := DefaultRetentionPolicy()
+	if p.TrafficMaxAgeDays <= 0 {
+		p.TrafficMaxAgeDays = d.TrafficMaxAgeDays
+	}
+	if p.TrafficMaxRows <= 0 {
+		p.TrafficMaxRows = d.TrafficMaxRows
+	}
+	if p.FindingsMaxAgeDays <= 0 {
+		p.FindingsMaxAgeDays = d.FindingsMaxAgeDays
+	}
+	if p.FindingsMaxRows <= 0 {
+		p.FindingsMaxRows = d.FindingsMaxRows
+	}
+	if p.IncidentsMaxAgeDays <= 0 {
+		p.IncidentsMaxAgeDays = d.IncidentsMaxAgeDays
+	}
+	if p.IncidentsMaxRows <= 0 {
+		p.IncidentsMaxRows = d.IncidentsMaxRows
+	}
+	if p.NotifsMaxAgeDays <= 0 {
+		p.NotifsMaxAgeDays = d.NotifsMaxAgeDays
+	}
+	if p.NotifsMaxRows <= 0 {
+		p.NotifsMaxRows = d.NotifsMaxRows
+	}
+	if p.AIUsageMaxAgeDays <= 0 {
+		p.AIUsageMaxAgeDays = d.AIUsageMaxAgeDays
+	}
+	return p
+}
+
+// PruneOldData trims aged and overflow rows from high-churn tables while preserving audit_logs hash-chain integrity.
+func (s *Store) PruneOldData(p RetentionPolicy) (PruneStats, error) {
+	p = normalizeRetentionPolicy(p)
+	now := time.Now().UTC()
+	var stats PruneStats
+
+	pruneByAge := func(table, col string, maxAgeDays int, extraWhere string) (int64, error) {
+		cutoff := now.AddDate(0, 0, -maxAgeDays)
+		q := fmt.Sprintf(`DELETE FROM %s WHERE %s < ?`, table, col)
+		if extraWhere != "" {
+			q += " AND (" + extraWhere + ")"
+		}
+		res, err := s.db.Exec(q, cutoff)
+		if err != nil {
+			return 0, err
+		}
+		return res.RowsAffected()
+	}
+
+	pruneByCap := func(table, orderExpr string, maxRows int) (int64, error) {
+		q := fmt.Sprintf(`DELETE FROM %s WHERE rowid NOT IN (SELECT rowid FROM %s ORDER BY %s LIMIT ?)`, table, table, orderExpr)
+		res, err := s.db.Exec(q, maxRows)
+		if err != nil {
+			return 0, err
+		}
+		return res.RowsAffected()
+	}
+
+	if n, err := pruneByAge("traffic_events", "created_at", p.TrafficMaxAgeDays, ""); err != nil {
+		return stats, err
+	} else {
+		stats.TrafficDeleted += n
+	}
+	if n, err := pruneByCap("traffic_events", "created_at DESC, rowid DESC", p.TrafficMaxRows); err != nil {
+		return stats, err
+	} else {
+		stats.TrafficDeleted += n
+	}
+
+	// Only expire non-open findings by age; preserve active open findings until row cap is reached.
+	if n, err := pruneByAge("findings", "detected_at", p.FindingsMaxAgeDays, "status != 'open'"); err != nil {
+		return stats, err
+	} else {
+		stats.FindingsDeleted += n
+	}
+	if n, err := pruneByCap("findings", "CASE WHEN status='open' THEN 0 ELSE 1 END ASC, detected_at DESC, rowid DESC", p.FindingsMaxRows); err != nil {
+		return stats, err
+	} else {
+		stats.FindingsDeleted += n
+	}
+
+	if n, err := pruneByAge("bypass_incidents", "detected_at", p.IncidentsMaxAgeDays, ""); err != nil {
+		return stats, err
+	} else {
+		stats.IncidentsDeleted += n
+	}
+	if n, err := pruneByCap("bypass_incidents", "detected_at DESC, rowid DESC", p.IncidentsMaxRows); err != nil {
+		return stats, err
+	} else {
+		stats.IncidentsDeleted += n
+	}
+
+	if n, err := pruneByAge("notifications", "created_at", p.NotifsMaxAgeDays, ""); err != nil {
+		return stats, err
+	} else {
+		stats.NotifsDeleted += n
+	}
+	if n, err := pruneByCap("notifications", "created_at DESC, rowid DESC", p.NotifsMaxRows); err != nil {
+		return stats, err
+	} else {
+		stats.NotifsDeleted += n
+	}
+
+	aiCutoff := now.AddDate(0, 0, -p.AIUsageMaxAgeDays).Format("2006-01-02")
+	if res, err := s.db.Exec(`DELETE FROM ai_usage WHERE day < ?`, aiCutoff); err != nil {
+		return stats, err
+	} else if n, err := res.RowsAffected(); err == nil {
+		stats.AIUsageDeleted += n
+	}
+
+	if stats.TotalDeleted() > 0 {
+		_, _ = s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+		var freePages int64
+		if err := s.db.QueryRow(`PRAGMA freelist_count`).Scan(&freePages); err == nil && freePages >= 512 {
+			if _, err := s.db.Exec(`VACUUM`); err == nil {
+				stats.Vacuumed = true
+			}
+		}
+	}
+
+	return stats, nil
+}

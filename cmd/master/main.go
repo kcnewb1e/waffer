@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,32 @@ func main() {
 		log.Fatalf("init store: %v", err)
 	}
 	defer store.Close()
+
+	retention := master.DefaultRetentionPolicy()
+	retention.TrafficMaxAgeDays = envInt("WAFFER_TRAFFIC_RETENTION_DAYS", retention.TrafficMaxAgeDays)
+	retention.TrafficMaxRows = envInt("WAFFER_TRAFFIC_MAX_ROWS", retention.TrafficMaxRows)
+	retention.FindingsMaxAgeDays = envInt("WAFFER_FINDINGS_RETENTION_DAYS", retention.FindingsMaxAgeDays)
+	retention.FindingsMaxRows = envInt("WAFFER_FINDINGS_MAX_ROWS", retention.FindingsMaxRows)
+
+	runPrune := func() {
+		stats, err := store.PruneOldData(retention)
+		if err != nil {
+			log.Printf("[retention] prune warning: %v", err)
+			return
+		}
+		if stats.TotalDeleted() > 0 {
+			log.Printf("[retention] pruned traffic=%d findings=%d incidents=%d notifs=%d ai_usage=%d vacuumed=%v",
+				stats.TrafficDeleted, stats.FindingsDeleted, stats.IncidentsDeleted, stats.NotifsDeleted, stats.AIUsageDeleted, stats.Vacuumed)
+		}
+	}
+	runPrune()
+	go func() {
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			runPrune()
+		}
+	}()
 
 	if strings.TrimSpace(*initPass) != "" {
 		if existing, _ := store.GetSetting("admin_pass_hash"); existing == "" {
@@ -68,6 +95,15 @@ func main() {
 func envOr(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
 	}
 	return fallback
 }
