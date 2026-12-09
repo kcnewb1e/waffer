@@ -759,3 +759,63 @@ func TestRenderedWebContentMonitorsStoredJudolAndXSS(t *testing.T) {
 		t.Fatalf("expected 0 bypass incidents (do not auto-block public GET routes for stored defacement), got %d", incidents)
 	}
 }
+
+func TestFrameworkAgnosticJSONEscapesAndLaravelSubdirPHP(t *testing.T) {
+	// 1. JSON API payload using Unicode escapes (\u003cscript\u003e) must be caught regardless of framework
+	eng := NewRuleEngine()
+	eng.UpdateRules("h_json", []shared.WAFRule{
+		{
+			ID: "rule_builtin_xss", Name: "XSS Script, Event & URI Injection", Category: "xss",
+			Severity: "high", TargetField: "any", Pattern: `(?i)<\s*/?\s*script\b`, IsRegex: true, Action: "block", Enabled: true,
+		},
+	})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"comments":["Daftar situs judi bola resmi"]}`))
+	}))
+	defer upstream.Close()
+
+	pw, err := NewProxyWAF("agt_api", "proxy", upstream.URL, eng, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/comments", strings.NewReader(`{"text":"\u003cscript\u003ealert(1)\u003c/script\u003e"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "203.0.113.99:4411"
+	rec := httptest.NewRecorder()
+	pw.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected JSON unicode-escaped XSS to be blocked with 403, got %d", rec.Code)
+	}
+
+	// 2. Headless JSON API GET response carrying stored judol must also trigger finding + monitored event
+	var jsonFindings []shared.Finding
+	pw.inspector.SetFindingHook(func(f shared.Finding) { jsonFindings = append(jsonFindings, f) })
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/comments", nil)
+	getReq.RemoteAddr = "198.51.100.30:4422"
+	getRec := httptest.NewRecorder()
+	pw.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK || len(jsonFindings) != 1 || jsonFindings[0].Category != "judol" {
+		t.Fatalf("expected JSON API stored judol response to emit 1 judol finding with 200 OK, got status=%d findings=%+v", getRec.Code, jsonFindings)
+	}
+
+	// 3. Nested framework directory (e.g. Laravel public/index.php) must expand to provision public/.user.ini
+	appRoot := t.TempDir()
+	pubDir := filepath.Join(appRoot, "public")
+	if err := os.MkdirAll(pubDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pubDir, "index.php"), []byte("<?php echo 'ok';"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	expanded := expandPHPWebroots([]string{appRoot})
+	foundPub := false
+	for _, dir := range expanded {
+		if filepath.Clean(dir) == filepath.Clean(pubDir) && looksLikePHPWebroot(dir) {
+			foundPub = true
+		}
+	}
+	if !foundPub {
+		t.Fatalf("expected expandPHPWebroots + looksLikePHPWebroot to detect nested public/index.php in %v", expanded)
+	}
+}

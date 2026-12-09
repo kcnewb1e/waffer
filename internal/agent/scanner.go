@@ -166,10 +166,20 @@ func (s *Scanner) EnumerateAndScan(agentID string, watchPaths []string, observed
 				stackSet["Laravel"] = true
 			case "package.json":
 				stackSet["Node.js"] = true
+			case "next.config.js", "next.config.mjs", "next.config.ts":
+				stackSet["Next.js"] = true
+			case "nuxt.config.js", "nuxt.config.ts":
+				stackSet["Nuxt"] = true
 			case "requirements.txt", "pyproject.toml":
 				stackSet["Python"] = true
+			case "manage.py":
+				stackSet["Django"] = true
 			case "go.mod":
 				stackSet["Go"] = true
+			case "gemfile":
+				stackSet["Ruby"] = true
+			case "cargo.toml":
+				stackSet["Rust"] = true
 			case "web.config":
 				stackSet["IIS/ASP.NET"] = true
 			}
@@ -178,7 +188,7 @@ func (s *Scanner) EnumerateAndScan(agentID string, watchPaths []string, observed
 			if name == ".htaccess" {
 				ext = ".htaccess"
 			}
-			if ext == ".php" {
+			if ext == ".php" || ext == ".php8" || ext == ".phtml" {
 				stackSet["PHP"] = true
 			}
 			if scanExtensions[ext] {
@@ -398,9 +408,12 @@ func probeLocalPorts() []shared.PortInfo {
 		port int
 		svc  string
 	}{
-		{80, "http"}, {443, "https"}, {3000, "node/app"}, {3306, "mysql"},
-		{5432, "postgres"}, {6379, "redis"}, {8000, "app"}, {8080, "http-alt"},
-		{8443, "https-alt"}, {9000, "php-fpm/app"}, {27017, "mongodb"},
+		{80, "http"}, {443, "https"}, {3000, "node/next"}, {3001, "node-alt"},
+		{4000, "app"}, {4200, "angular"}, {5000, "python/flask"}, {5173, "vite"},
+		{7000, "app"}, {8000, "python/app"}, {8001, "app"}, {8008, "http-alt"},
+		{8080, "http-alt"}, {8081, "app"}, {8082, "app"}, {8083, "app"}, {8088, "app"},
+		{8443, "https-alt"}, {8888, "app"}, {9000, "php-fpm/app"}, {9001, "app"},
+		{9091, "app"}, {3306, "mysql"}, {5432, "postgres"}, {6379, "redis"}, {27017, "mongodb"},
 	}
 	var open []shared.PortInfo
 	for _, c := range candidates {

@@ -310,7 +310,7 @@ func ProvisionPHPSensor(endpoint string, webroots []string) (deployed map[string
 	deployed = map[string]string{}
 	chainMap := map[string]string{}
 
-	for _, root := range webroots {
+	for _, root := range expandPHPWebroots(webroots) {
 		if !looksLikePHPWebroot(root) {
 			continue
 		}
@@ -439,6 +439,33 @@ func UninstallPHPSensor(webroots []string) {
 	_ = os.Remove("/usr/share/php/waffer-chain-map.php")
 }
 
+func expandPHPWebroots(roots []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		c := filepath.Clean(p)
+		if c == "" || seen[c] {
+			return
+		}
+		if info, err := os.Stat(c); err == nil && info.IsDir() {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	for _, r := range roots {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		add(r)
+		// Support framework layouts where public entry sits inside a subdirectory (Laravel/Symfony/CodeIgniter)
+		for _, sub := range []string{"public", "public_html", "web", "htdocs"} {
+			add(filepath.Join(r, sub))
+		}
+	}
+	return out
+}
+
 func looksLikePHPWebroot(root string) bool {
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
 		return false
@@ -446,6 +473,19 @@ func looksLikePHPWebroot(root string) bool {
 	for _, probe := range []string{"index.php", "wp-config.php", "wp-login.php", "artisan", "composer.json"} {
 		if _, err := os.Stat(filepath.Join(root, probe)); err == nil {
 			return true
+		}
+	}
+	// Also recognize custom PHP APIs/apps without an index.php (any .php/.phtml in root)
+	entries, err := os.ReadDir(root)
+	if err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(e.Name()))
+			if ext == ".php" || ext == ".phtml" || ext == ".php8" {
+				return true
+			}
 		}
 	}
 	return false
@@ -602,11 +642,12 @@ define('WAFFER_SENSOR_ACTIVE', true);
             if (strlen($respHdrs) > 4096) break;
         }
         $isHTML = ($ct === '' || stripos($ct, 'text/html') !== false);
-        $hasAnomalyMarker = $isHTML && $captured !== '' && preg_match(
+        $isJSON = (stripos($ct, 'application/json') !== false);
+        $hasAnomalyMarker = ($isHTML || $isJSON) && $captured !== '' && preg_match(
             '/(?:judi\s*bola|taruhan\s*bola|mix\s*parlay|sbobet\w*|ibcbet\w*|slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(?:slot|hari)|scatter\s*hitam|bandar\s*(?:togel|bola)|situs\s*judi|agen\s*(?:bola|sbobet)|depo\s*pulsa\s*tanpa\s*potongan|<\s*script[^>]*>\s*(?:alert|confirm|prompt|eval\s*\(\s*atob|eval\s*\(\s*String\.fromCharCode)|on(?:error|load|toggle|begin)\s*=\s*["\x27]?\s*(?:alert|confirm|prompt|eval)\s*\(|error in your SQL syntax|Warning.*mysql_|Fatal error:.*Uncaught)/i',
             $captured
         );
-        if (($hasInput && ($status >= 500 || $isHTML || $captured !== '')) || $status >= 500 || $hasAnomalyMarker) {
+        if (($hasInput && ($status >= 500 || $isHTML || $isJSON || $captured !== '')) || $status >= 500 || $hasAnomalyMarker) {
             $post = json_encode([
                 'phase'        => 'post',
                 'req_id'       => $reqId,

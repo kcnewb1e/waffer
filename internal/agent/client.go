@@ -414,12 +414,16 @@ func (r *Runner) doHeartbeat() (forceScan bool) {
 	if len(resp.WatchPaths) > 0 {
 		// Merge explicit watch paths with auto-discovered valid paths
 		merged := map[string]bool{}
+		var newlyAdded []string
 		for _, p := range r.cfg.WatchPaths {
 			merged[p] = true
 		}
 		for _, p := range resp.WatchPaths {
-			if _, err := os.Stat(p); err == nil {
-				merged[p] = true
+			if !merged[p] {
+				if _, err := os.Stat(p); err == nil {
+					merged[p] = true
+					newlyAdded = append(newlyAdded, p)
+				}
 			}
 		}
 		var list []string
@@ -428,6 +432,20 @@ func (r *Runner) doHeartbeat() (forceScan bool) {
 		}
 		if len(list) > 0 {
 			r.cfg.WatchPaths = list
+		}
+		if len(newlyAdded) > 0 && r.sensorSrv != nil {
+			if deployed, _, err := ProvisionPHPSensor(r.sensorSrv.Endpoint(), newlyAdded); err == nil && len(deployed) > 0 {
+				r.proxyMu.Lock()
+				if r.sensorHashes == nil {
+					r.sensorHashes = map[string]string{}
+				}
+				for k, v := range deployed {
+					r.sensorHashes[k] = v
+				}
+				r.coverage.PHPSensor = true
+				r.proxyMu.Unlock()
+				_ = r.postJSON("/api/agent/heartbeat", r.buildHeartbeatPayload(), nil)
+			}
 		}
 	}
 	return resp.ForceScan

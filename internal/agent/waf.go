@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -243,26 +244,53 @@ func decodeQueryString(raw string) string {
 	return cur
 }
 
+var rxHexEsc = regexp.MustCompile(`(?i)\\(?:u00|x)([0-9a-f]{2})`)
+
+func decodeJSONUnicodeEscapes(raw string) string {
+	low := strings.ToLower(raw)
+	if !strings.Contains(low, `\u00`) && !strings.Contains(low, `\x`) {
+		return raw
+	}
+	return rxHexEsc.ReplaceAllStringFunc(raw, func(m string) string {
+		if len(m) < 4 {
+			return m
+		}
+		hexPart := m[len(m)-2:]
+		if b, err := strconv.ParseUint(hexPart, 16, 8); err == nil {
+			return string(rune(b))
+		}
+		return m
+	})
+}
+
 func normalizeInspectionBody(raw, contentType string, forceForm bool) string {
 	if raw == "" {
 		return ""
 	}
 	trimmed := strings.TrimSpace(raw)
-	isJSON := strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
+	isJSON := strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") || strings.Contains(strings.ToLower(contentType), "application/json")
 	ct := strings.ToLower(contentType)
+	var out string
 	if (forceForm && !isJSON) || strings.Contains(ct, "x-www-form-urlencoded") {
 		dec := decodeQueryString(raw)
 		if dec != raw {
-			return dec
+			out = dec
+		} else {
+			out = raw
 		}
-		return raw
-	}
-	if strings.Contains(raw, "%") {
+	} else if strings.Contains(raw, "%") {
 		if dec, err := url.PathUnescape(raw); err == nil && dec != "" && dec != raw {
-			return dec
+			out = dec
+		} else {
+			out = raw
 		}
+	} else {
+		out = raw
 	}
-	return raw
+	if strings.Contains(out, `\u00`) || strings.Contains(out, `\x`) || strings.Contains(out, `\X`) {
+		out = decodeJSONUnicodeEscapes(out)
+	}
+	return out
 }
 
 func (p *ProxyWAF) ServeHTTP(w http.ResponseWriter, r *http.Request) {

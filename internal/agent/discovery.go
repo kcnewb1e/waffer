@@ -22,6 +22,8 @@ var (
 	rxNginxAccessLog = regexp.MustCompile(`(?m)^\s*access_log\s+([^\s;]+)`)
 	rxApacheDocRoot  = regexp.MustCompile(`(?im)^\s*DocumentRoot\s+"?([^"\s]+)"?`)
 	rxApacheLog      = regexp.MustCompile(`(?im)^\s*CustomLog\s+"?([^"\s]+)"?`)
+	rxCaddyRoot      = regexp.MustCompile(`(?m)^\s*root\s+\*\s+([^\s{]+)`)
+	rxOLSRoot        = regexp.MustCompile(`(?im)^\s*docRoot\s+([^\s]+)`)
 )
 
 // DiscoverHost inspects the local OS (Linux or Windows) for webroots, logs, and PHP pools.
@@ -71,7 +73,7 @@ func DiscoverHost(configuredRoots, configuredLogs []string) DiscoveryResult {
 			}
 		}
 
-		// 2. Fallback: read Apache/Nginx config files directly
+		// 2. Fallback: read Apache/Nginx/Caddy/OpenLiteSpeed config files directly
 		confGlobs := []string{
 			"/etc/nginx/conf.d/*.conf",
 			"/etc/nginx/sites-enabled/*",
@@ -81,6 +83,10 @@ func DiscoverHost(configuredRoots, configuredLogs []string) DiscoveryResult {
 			"/usr/local/etc/nginx/servers/*",
 			"/www/server/panel/vhost/nginx/*.conf",
 			"/www/server/panel/vhost/apache/*.conf",
+			"/etc/caddy/Caddyfile",
+			"/etc/caddy/*.caddy",
+			"/etc/caddy/conf.d/*",
+			"/usr/local/lsws/conf/vhosts/*/vhconf.conf",
 		}
 		for _, g := range confGlobs {
 			files, _ := filepath.Glob(g)
@@ -99,11 +105,17 @@ func DiscoverHost(configuredRoots, configuredLogs []string) DiscoveryResult {
 					for _, m := range rxApacheLog.FindAllStringSubmatch(txt, -1) {
 						addLog(m[1])
 					}
+					for _, m := range rxCaddyRoot.FindAllStringSubmatch(txt, -1) {
+						addRoot(m[1])
+					}
+					for _, m := range rxOLSRoot.FindAllStringSubmatch(txt, -1) {
+						addRoot(m[1])
+					}
 				}
 			}
 		}
 
-		// 3. Common webroot and access_log globs
+		// 3. Common webroot and access_log globs (VPS panels, Node/Python/Go/Laravel apps)
 		for _, g := range []string{
 			"/var/www/*/public",
 			"/var/www/*/public_html",
@@ -111,6 +123,11 @@ func DiscoverHost(configuredRoots, configuredLogs []string) DiscoveryResult {
 			"/opt/homebrew/var/www",
 			"/usr/local/var/www",
 			"/home/*/public_html",
+			"/home/*/htdocs",
+			"/home/*/htdocs/*",
+			"/home/*/web/*/public_html",
+			"/www/wwwroot/*",
+			"/srv/*",
 		} {
 			matches, _ := filepath.Glob(g)
 			for _, m := range matches {
@@ -119,12 +136,16 @@ func DiscoverHost(configuredRoots, configuredLogs []string) DiscoveryResult {
 		}
 		for _, g := range []string{
 			"/var/log/nginx/access.log",
+			"/var/log/nginx/*.access.log",
 			"/opt/homebrew/var/log/nginx/access.log",
 			"/usr/local/var/log/nginx/access.log",
 			"/var/www/*/logs/nginx/access.log",
 			"/var/www/*/logs/access.log",
+			"/home/*/web/*/logs/*.log",
 			"/var/log/httpd/access_log",
 			"/var/log/apache2/access.log",
+			"/var/log/caddy/*.log",
+			"/usr/local/lsws/logs/access.log",
 			"/www/wwwlogs/*.log",
 		} {
 			matches, _ := filepath.Glob(g)
@@ -139,6 +160,7 @@ func DiscoverHost(configuredRoots, configuredLogs []string) DiscoveryResult {
 		for _, g := range []string{
 			"/etc/php-fpm.d/*.conf",
 			"/etc/php/*/fpm/pool.d/*.conf",
+			"/www/server/php/*/etc/php-fpm.d/*.conf",
 		} {
 			matches, _ := filepath.Glob(g)
 			for _, m := range matches {

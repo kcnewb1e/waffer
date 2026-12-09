@@ -267,9 +267,6 @@ func (ins *Inspector) EvaluatePostResponse(rr RecentRequest, status int, content
 
 // EvaluatePostResponseDetailed is like EvaluatePostResponse and preserves captured response headers when available.
 func (ins *Inspector) EvaluatePostResponseDetailed(rr RecentRequest, status int, respHeaders, contentType, respBody string) {
-	if ins.onIncident == nil {
-		return
-	}
 	rr.Status = status
 	ins.RecordRecent(rr)
 
@@ -328,15 +325,17 @@ func (ins *Inspector) EvaluatePostResponseDetailed(rr RecentRequest, status int,
 		}
 	}
 
-	// Monitor rendered HTML pages for stored judol/gambling or active XSS injections across the site
-	if status > 0 && status < 500 && isHTMLResponse(contentType, respBody) {
+	// Monitor rendered HTML & JSON responses for stored judol/gambling or active XSS injections across the site
+	isJSONResp := strings.Contains(strings.ToLower(contentType), "application/json")
+	isHTMLResp := isHTMLResponse(contentType, respBody)
+	if status > 0 && status < 500 && (isHTMLResp || isJSONResp) {
 		var foundCat, foundRuleID, foundRuleName, foundMatch string
 		if m := rxResponseJudol.FindString(respBody); m != "" {
 			foundCat = "judol"
 			foundRuleID = "response_judol_content"
 			foundRuleName = "Rendered Web Content Judol / Gambling Injection"
 			foundMatch = m
-		} else if triggerType == "" {
+		} else if triggerType == "" && isHTMLResp {
 			if m := rxResponseStoredXSS.FindString(respBody); m != "" {
 				foundCat = "xss"
 				foundRuleID = "response_stored_xss"
@@ -390,7 +389,7 @@ func (ins *Inspector) EvaluatePostResponseDetailed(rr RecentRequest, status int,
 		}
 	}
 
-	if triggerType == "" {
+	if triggerType == "" || ins.onIncident == nil {
 		return
 	}
 
