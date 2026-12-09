@@ -538,13 +538,25 @@ func TestBuiltinPayloadsAllTheThingsRules(t *testing.T) {
 		{"Unsigned JWT Probe", "/api/me", "token=eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.e30.", "", "", "Mozilla/5.0", "agentic_attack"},
 		{"ARTEX LLM Output Probe", "/run", "", "cmd=Write-Output BB AAAA OKQUOTED", "", "Mozilla/5.0", "agentic_attack"},
 	}
+	wantSeverity := map[string]string{
+		"rule_builtin_sqli":           "critical",
+		"rule_builtin_lfi":            "critical",
+		"rule_builtin_rce":            "critical",
+		"rule_builtin_ssti":           "critical",
+		"rule_builtin_xxe":            "critical",
+		"rule_builtin_webshell_probe": "critical",
+		"rule_builtin_xss":            "high",
+		"rule_builtin_ssrf":           "high",
+		"rule_builtin_nosql":          "high",
+		"rule_builtin_scanner_ua":     "medium",
+	}
 	for _, a := range attacks {
 		matched, ok := eng.Match(a.path, a.query, a.body, a.header, a.ua, "203.0.113.50")
 		if !ok || matched.Category != a.want {
 			t.Fatalf("attack %q (%s): expected match category %s, got ok=%v matched=%+v", a.name, a.query+a.path+a.body, a.want, ok, matched)
 		}
-		if matched.ID == "rule_builtin_xss" && matched.Severity != "high" {
-			t.Fatalf("expected rule_builtin_xss severity to be high, got %q", matched.Severity)
+		if expSev, has := wantSeverity[matched.ID]; has && matched.Severity != expSev {
+			t.Fatalf("expected %s severity to be %q per Bugcrowd VRT, got %q", matched.ID, expSev, matched.Severity)
 		}
 	}
 

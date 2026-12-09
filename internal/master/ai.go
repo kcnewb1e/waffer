@@ -176,13 +176,14 @@ Rules:
   "summary": "short Indonesian explanation of the bypass and fix",
   "rule_name": "short descriptive name",
   "category": "sqli|xss|rce|lfi|ssrf|webshell_probe|self_hardened",
-  "severity": "critical|high|medium",
+  "severity": "critical|high|medium|low",
   "target_field": "query|body|path|headers|user_agent|any",
   "path_prefix": "endpoint path prefix e.g. /api/upload or empty string if global",
   "pattern": "valid Go RE2 regex or literal substring that matches the malicious payload",
   "is_regex": true,
   "reason": "why this pattern blocks the exploit safely"
 }
+- Follow Bugcrowd VRT severity: critical (P1: RCE, SQLi, LFI/arbitrary file read, SSTI, XXE, file-drop), high (P2: Stored XSS, SSRF internal, NoSQL, Auth bypass), medium (P3: Reflected XSS, CRLF, enumeration/recon), low (P4: minor disclosure).
 - NEVER match empty string, "/", or overly broad patterns like ".*", ".+", or normal words like "heartbeat".
 - Prefer scoping to path_prefix when the exploit targets a specific endpoint.`, boundary, boundary)
 
@@ -338,12 +339,20 @@ func synthesizeFallbackRule(inc shared.BypassIncident, action string, expiresAt 
 		pathPrefix = pathPrefix[:idx]
 	}
 
+	sev := "high"
+	switch inc.TriggerType {
+	case "post_request_file_drop", "response_leak":
+		sev = "critical"
+	case "reflected_payload":
+		sev = "medium"
+	}
+
 	rule := shared.WAFRule{
 		ID:          "rule_auto_" + RandomHex(6),
 		AgentID:     inc.AgentID,
 		Name:        fmt.Sprintf("Auto-Harden %s %s", inc.Method, truncate(pathPrefix, 32)),
 		Category:    "self_hardened",
-		Severity:    "high",
+		Severity:    sev,
 		Source:      "ai_self_hardening",
 		TargetField: targetField,
 		PathPrefix:  pathPrefix,

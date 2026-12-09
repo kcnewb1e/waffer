@@ -322,7 +322,7 @@ func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shar
 		findings = append(findings, shared.Finding{
 			AgentID:     agentID,
 			Category:    "malware",
-			Severity:    "high",
+			Severity:    "critical",
 			FilePath:    path,
 			FileHash:    hashHex,
 			LineNumber:  1,

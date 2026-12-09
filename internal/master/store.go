@@ -220,7 +220,7 @@ func (s *Store) seedBuiltinRules() error {
 	builtins := []shared.WAFRule{
 		{
 			ID: "rule_builtin_sqli", AgentID: "*", Name: "SQL Injection Core",
-			Category: "sqli", Severity: "high", Source: "builtin", TargetField: "any",
+			Category: "sqli", Severity: "critical", Source: "builtin", TargetField: "any",
 			Pattern: `(?i)(union(?:\s|/\*[^*]*\*/)+\s*(?:all\s+)?select\b|sleep\(\s*\d+\s*\)|pg_sleep\(\s*\d+\s*\)|benchmark\(\s*\d+\s*,|waitfor\s+delay\s+['"]?\d|dbms_pipe\.receive_message|information_schema\.(tables|columns|schemata)|(?:extractvalue|updatexml|load_file)\s*\(|into\s+(?:out|dump)file\b|xp_cmdshell|@@version\b|\bhaving\s+1\s*=\s*1\b|['"]\s*(?:\)|/\*[^*]*\*/)?\s*(?:or|and)\s+(?:['"\w]+\s*=\s*['"\w]+|true\b|not\s+false\b|sleep\()|\b(?:or|and)\s+\d{1,5}\s*=\s*\d{1,5}\s*(?:--|\+|#|/\*|$)|^['"]\s*(?:--|#)$|['"];\s*(?:drop|select|insert|update|delete|exec)\b)`,
 			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects union, time/error-based, stacked, and auth-bypass SQLi patterns", CreatedAt: now,
 		},
@@ -232,7 +232,7 @@ func (s *Store) seedBuiltinRules() error {
 		},
 		{
 			ID: "rule_builtin_lfi", AgentID: "*", Name: "Path Traversal, Wrapper & LFI",
-			Category: "lfi", Severity: "high", Source: "builtin", TargetField: "any",
+			Category: "lfi", Severity: "critical", Source: "builtin", TargetField: "any",
 			Pattern: `(?i)((?:\.\.|%2e%2e|%252e%252e|\.\.%c0%af|%c0%ae%c0%ae)(?:/|\\|%2f|%5c|%252f|%255c){2,}|\.\.(?:/|\\|%2f|%5c)(?:etc/|proc/|windows/|win\.ini|boot\.ini)|/etc/(?:passwd|shadow|issue|group|nginx/|apache2/)|/proc/(?:self|\d+)/(?:environ|cmdline|fd/|maps)|(?:[a-z]:)?\\windows\\(?:win\.ini|system\.ini|system32)|(?:php|expect|phar|zip|compress\.zlib|glob)://(?:filter|input|fd|memory|temp|\.|/)|\.php%00)`,
 			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks plain/encoded directory traversal, OS sensitive reads, and PHP stream wrappers", CreatedAt: now,
 		},
@@ -292,7 +292,7 @@ func (s *Store) seedBuiltinRules() error {
 		},
 		{
 			ID: "rule_builtin_scanner_ua", AgentID: "*", Name: "Automated Scanner & Agentic Framework UA",
-			Category: "scanner", Severity: "high", Source: "builtin", TargetField: "user_agent",
+			Category: "scanner", Severity: "medium", Source: "builtin", TargetField: "user_agent",
 			Pattern: `(?i)(\b(?:sqlmap|nikto|acunetix|netsparker|appscan|nessus|openvas|masscan|nuclei|wpscan|gobuster|feroxbuster|ffuf|dirsearch|dirbuster|commix|xsstrike|dalfox|tplmap|sstimap|ssrfmap|hydra|medusa|havij|w3af|zgrab|arachni|skipfish|wapiti|scopeweaver|antifox|spa-api-recon)\b|artex-(?:readonly|pentest|audit|verify|spawn|worker|enrich|agent|judge-|auth-pentest|authorized-pentest|i\d+-canary)|artex(?:verify)?/1\.0|mozilla/5\.0\s+\(?artex\)?|^norma/0\.4)`,
 			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks offensive scanners, ARTEX/ScopeWeaver/AntiFox agentic frameworks, and Norma WebFetch UAs", CreatedAt: now,
 		},

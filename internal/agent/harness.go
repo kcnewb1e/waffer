@@ -301,7 +301,7 @@ func (ins *Inspector) EvaluatePostResponseDetailed(rr RecentRequest, status int,
 						HeadersSample:   trunc(rr.HeadersSample, 4096),
 						BodySample:      trunc(rr.BodySample, 4096),
 						Category:        "evasion_suspect",
-						Severity:        "medium",
+						Severity:        "high",
 						Action:          "monitored",
 						RuleID:          "heuristic_evasion",
 						RuleName:        "Heuristic Evasion / Bypass Suspect",
@@ -543,7 +543,7 @@ func (ins *Inspector) recordPreBehavior(req RecentRequest) (shared.WAFRule, bool
 			HeadersSample: trunc(req.HeadersSample, 4096),
 			BodySample:    trunc(req.BodySample, 4096),
 			Category:      "agentic_attack",
-			Severity:      "high",
+			Severity:      "medium",
 			Action:        action,
 			RuleID:        ruleID,
 			RuleName:      ruleName,
@@ -554,10 +554,10 @@ func (ins *Inspector) recordPreBehavior(req RecentRequest) (shared.WAFRule, bool
 		})
 	}
 	if offenseHook != nil {
-		offenseHook(req.SourceIP, "high")
+		offenseHook(req.SourceIP, "medium")
 	}
 	if blockIt {
-		return shared.WAFRule{ID: ruleID, Name: ruleName, Category: "agentic_attack", Severity: "high"}, true
+		return shared.WAFRule{ID: ruleID, Name: ruleName, Category: "agentic_attack", Severity: "medium"}, true
 	}
 	return shared.WAFRule{}, false
 }
@@ -598,7 +598,7 @@ func (ins *Inspector) recordPostErrorBurst(rr RecentRequest, status int, respHea
 			HeadersSample:   trunc(rr.HeadersSample, 4096),
 			BodySample:      trunc(rr.BodySample, 4096),
 			Category:        "agentic_attack",
-			Severity:        "high",
+			Severity:        "medium",
 			Action:          "monitored",
 			RuleID:          "behavior_404_probe_storm",
 			RuleName:        "Agentic 404/Auth Probe Storm",
