@@ -20,7 +20,12 @@ var (
 	rxSpacedSingle   = regexp.MustCompile(`(?:^|\s)([a-z0-9](?:\s+[a-z0-9]){2,})(?:\s|$)`)
 	rxMultiSpaceSep  = regexp.MustCompile(`\s{2,}`)
 	rxDigitToLetter  = regexp.MustCompile(`([0-9])([a-z])`)
-	judolSubKeywords = []string{"gacor", "maxwin", "rungkad", "scatter", "rollingan", "freebet", "sbobet", "ibcbet", "judol", "togel", "parlay", "slot", "bonus", "member", "klik", "link", "bio"}
+	judolSubKeywords = []string{
+		"gacor", "maxwin", "rungkad", "scatter", "rollingan", "freebet",
+		"sbobet", "ibcbet", "judol", "togel", "parlay", "slot", "bonus",
+		"member", "new", "anti", "cuan", "deposit", "daftar", "auto", "pola",
+		"server", "thailand", "klik", "link", "bio", "jp",
+	}
 )
 
 var benignAlnumTokens = map[string]bool{
@@ -89,7 +94,7 @@ var judolUnigramWeights = map[string]float64{
 	"maxwin":    2.6,
 	"freebet":   2.6,
 	"togel":     2.6,
-	"gacor":     2.5,
+	"gacor":     2.6,
 	"rollingan": 2.4,
 	"parlay":    2.4,
 	"scatter":   2.0,
@@ -251,6 +256,13 @@ func collapseSpacedRuns(asciiLower string) string {
 	chunks := rxMultiSpaceSep.Split(asciiLower, -1)
 	var out []string
 	for _, ch := range chunks {
+		// Treat form/query delimiters (e.g. "comment=G A C O R") as token boundaries
+		ch = strings.Map(func(r rune) rune {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '@' || r == '$' || r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+				return r
+			}
+			return ' '
+		}, ch)
 		ch = strings.TrimSpace(ch)
 		if ch == "" {
 			continue
@@ -270,11 +282,26 @@ func collapseSpacedRuns(asciiLower string) string {
 					merged := strings.Join(fields[i:j], "")
 					merged = rxDigitToLetter.ReplaceAllString(merged, "$1 $2")
 					out = append(out, merged)
-					// Also surface embedded gambling keywords if multiple spaced words ran together
+					// Surface embedded gambling keywords in positional order if multiple spaced words ran together
+					type kwHit struct {
+						idx int
+						kw  string
+					}
+					var hits []kwHit
 					for _, kw := range judolSubKeywords {
-						if strings.Contains(merged, kw) && merged != kw {
-							out = append(out, kw)
+						if merged != kw {
+							if pos := strings.Index(merged, kw); pos >= 0 {
+								hits = append(hits, kwHit{idx: pos, kw: kw})
+							}
 						}
+					}
+					for a := 1; a < len(hits); a++ {
+						for b := a; b > 0 && hits[b].idx < hits[b-1].idx; b-- {
+							hits[b], hits[b-1] = hits[b-1], hits[b]
+						}
+					}
+					for _, h := range hits {
+						out = append(out, h.kw)
 					}
 					i = j
 					continue

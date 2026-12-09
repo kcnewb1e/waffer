@@ -222,8 +222,8 @@ func (s *Store) seedBuiltinRules() error {
 		{
 			ID: "rule_builtin_sqli", AgentID: "*", Name: "SQL Injection Core",
 			Category: "sqli", Severity: "critical", Source: "builtin", TargetField: "any",
-			Pattern: `(?i)(union(?:\s|/\*[^*]*\*/)+\s*(?:all\s+)?select\b|sleep\(\s*\d+\s*\)|pg_sleep\(\s*\d+\s*\)|benchmark\(\s*\d+\s*,|waitfor\s+delay\s+['"]?\d|dbms_pipe\.receive_message|information_schema\.(tables|columns|schemata)|(?:extractvalue|updatexml|load_file)\s*\(|into\s+(?:out|dump)file\b|xp_cmdshell|@@version\b|\bhaving\s+1\s*=\s*1\b|['"]\s*(?:\)|/\*[^*]*\*/)*\s*(?:or|and)(?:\s+|/\*[^*]*\*/)+(?:\(*\s*['"\w]+\s*=\s*['"\w]+|\(*\s*true\b|\(*\s*not\s+false\b|sleep\()|\b(?:or|and)(?:\s+|/\*[^*]*\*/)+\(*\s*\d{1,5}\s*=\s*\d{1,5}\s*(?:--|\+|#|/\*|$)|^['"]\s*(?:--|#)$|['"];\s*(?:drop|select|insert|update|delete|exec)\b)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects union, time/error-based, stacked, inline-comment, and auth-bypass SQLi patterns", CreatedAt: now,
+			Pattern: `(?i)(union(?:\s|/\*[^*]*\*/)+\s*(?:all\s+)?select\b|sleep\(\s*\d+\s*\)|pg_sleep\(\s*\d+\s*\)|benchmark\(\s*\d+\s*,|waitfor\s+delay\s+['"]?\d|dbms_pipe\.receive_message|information_schema\.(tables|columns|schemata)|(?:extractvalue|updatexml|load_file)\s*\(|into\s+(?:out|dump)file\b|xp_cmdshell|@@version\b|\bhaving\s+1\s*=\s*1\b|['"]\s*(?:\)|/\*[^*]*\*/)*\s*(?:(?:or|and)(?:(?:\s+|/\*[^*]*\*/)+|\s*\(+)|\|\|\s*\(*\s*)(?:\(*\s*['"\w]+\s*=\s*['"\w]+|\(*\s*true\b|\(*\s*not\s+false\b|\(*\s*0x[0-9a-f]{2,}\s*(?:--|\+|#|/\*|$)|sleep\()|\b(?:or|and)(?:\s+|/\*[^*]*\*/)+\(*\s*\d{1,5}\s*=\s*\d{1,5}\s*(?:--|\+|#|/\*|$)|^['"]\s*(?:--|#)$|['"];\s*(?:drop|select|insert|update|delete|exec)\b)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects union, time/error-based, stacked, versioned/inline-comment, pipe OR, hex, and auth-bypass SQLi patterns", CreatedAt: now,
 		},
 		{
 			ID: "rule_builtin_xss", AgentID: "*", Name: "XSS Script, Event & URI Injection",

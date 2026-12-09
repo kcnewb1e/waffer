@@ -850,10 +850,13 @@ func TestJudolNormalizerAndHybridClassifier(t *testing.T) {
 		t.Fatal("expected Unicode homoglyph + leetspeak obfuscated judol comment to be blocked")
 	}
 
-	// 1b. Pentest G-03 leetspeak & G-04 spaced-letter obfuscation
+	// 1b. Pentest G-03 leetspeak, G-04 single/double-spaced obfuscation, and fullwidth Unicode judol
 	for _, obf := range []string{
 		"comment=G4C0R77 b0nus new m3mb3r 150% k1ik b10",
+		"comment=G4C0R77 b0nus n3w m3mb3r",
 		"comment=G A C O R 7 7  b o n u s  n e w  m e m b e r  k l i k  b i o",
+		"comment=G A C O R 7 7 b o n u s n e w m e m b e r",
+		"comment=ＧＡＣＯＲ７７ ｂｏｎｕｓ",
 	} {
 		if blocked, rule := ins.InspectPre(RecentRequest{
 			SourceIP:   "203.0.113.12",

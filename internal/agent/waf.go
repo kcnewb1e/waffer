@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -156,7 +157,29 @@ func (e *RuleEngine) Match(reqPath, rawQuery, body, headersStr, userAgent, sourc
 	return r, ok
 }
 
-var rxSQLInlineComment = regexp.MustCompile(`/\*[\s\S]*?\*/`)
+var (
+	rxSQLInlineComment = regexp.MustCompile(`/\*[\s\S]*?\*/`)
+	rxMySQLCondComment = regexp.MustCompile(`/\*!\d*([\s\S]*?)\*/`)
+)
+
+func decodeHTMLAndUTF7ForWAF(s string) string {
+	out := s
+	if strings.Contains(out, "&") {
+		out = html.UnescapeString(out)
+	}
+	if strings.Contains(out, "+AD") || strings.Contains(out, "+AC") {
+		repl := strings.NewReplacer(
+			"+ADw-", "<",
+			"+AD4-", ">",
+			"+AD0-", "=",
+			"+AC0-", "-",
+			"+ACI-", `"`,
+			"+ACc-", "'",
+		)
+		out = repl.Replace(out)
+	}
+	return out
+}
 
 func normalizeFullwidthAndZeroWidth(s string) string {
 	hasNonASCII := false
@@ -227,8 +250,14 @@ func (e *RuleEngine) MatchDetailed(reqPath, rawQuery, body, headersStr, userAgen
 					return r, field, trunc(m, 120), true
 				}
 			}
+			if decoded := decodeHTMLAndUTF7ForWAF(hay); decoded != hay {
+				if m := cr.Regex.FindString(decoded); m != "" {
+					return r, field, trunc(m, 120), true
+				}
+			}
 			if r.Category == "sqli" && strings.Contains(hay, "/*") {
-				collapsedSQL := rxSQLInlineComment.ReplaceAllString(hay, " ")
+				unwrapped := rxMySQLCondComment.ReplaceAllString(hay, " $1 ")
+				collapsedSQL := rxSQLInlineComment.ReplaceAllString(unwrapped, " ")
 				if m := cr.Regex.FindString(collapsedSQL); m != "" {
 					return r, field, trunc(m, 120), true
 				}
