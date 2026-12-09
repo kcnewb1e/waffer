@@ -286,6 +286,7 @@ async function bootApp(withProgress = false) {
       if (state.view === 'overview' || state.view === 'agents') {
         refreshCurrentView();
       }
+      loadNotifications();
     }, 10000);
   }
 }
@@ -1560,7 +1561,36 @@ $('btn-test-ai').onclick = async () => {
 async function loadNotifications() {
   const data = await api('/api/notifications');
   const list = data.notifications || [];
+  state.notifications = list;
   renderNotifs(list);
+
+  const seenId = localStorage.getItem('waffer_last_seen_notif') || '';
+  if (list.length > 0 && seenId) {
+    const idx = list.findIndex((n) => n.id === seenId);
+    const unseen = idx === -1 ? list.length : idx;
+    if (unseen > state.unreadNotifs) {
+      state.unreadNotifs = unseen;
+    }
+  } else if (list.length > 0 && !seenId && state.unreadNotifs === 0) {
+    state.unreadNotifs = Math.min(list.length, 9);
+  }
+  const badge = $('notif-badge');
+  if (badge) {
+    if (state.unreadNotifs > 0) {
+      badge.textContent = state.unreadNotifs > 99 ? '99+' : String(state.unreadNotifs);
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+}
+
+function markNotificationsSeen() {
+  state.unreadNotifs = 0;
+  $('notif-badge').classList.add('hidden');
+  if (state.notifications && state.notifications.length > 0) {
+    localStorage.setItem('waffer_last_seen_notif', state.notifications[0].id);
+  }
 }
 
 function renderNotifs(list) {
@@ -1578,12 +1608,10 @@ function renderNotifs(list) {
 
 $('btn-notif').onclick = () => {
   $('notif-dropdown').classList.toggle('hidden');
-  state.unreadNotifs = 0;
-  $('notif-badge').classList.add('hidden');
+  markNotificationsSeen();
 };
 $('btn-clear-notif').onclick = () => {
-  state.unreadNotifs = 0;
-  $('notif-badge').classList.add('hidden');
+  markNotificationsSeen();
   $('notif-dropdown').classList.add('hidden');
 };
 
@@ -1594,7 +1622,7 @@ function connectSSE() {
     const n = JSON.parse(e.data);
     toast(n.title, n.message, n.severity);
     state.unreadNotifs++;
-    $('notif-badge').textContent = state.unreadNotifs;
+    $('notif-badge').textContent = state.unreadNotifs > 99 ? '99+' : String(state.unreadNotifs);
     $('notif-badge').classList.remove('hidden');
     loadNotifications();
     if (state.view === 'overview') loadOverview();

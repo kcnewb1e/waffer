@@ -582,3 +582,52 @@ func TestDefaultAllowlistDoesNotBypassLocalhost(t *testing.T) {
 		}
 	}
 }
+
+func TestMediumSeverityBlockedTrafficEmitsNotification(t *testing.T) {
+	tmp := t.TempDir()
+	store, err := NewStore(filepath.Join(tmp, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	srv, err := NewServer(store, NewAIEngine(), waffer.WebFS, tmp, "testsecret", "https://waf.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Router())
+	defer ts.Close()
+
+	bundle, err := store.CreateAgent(CreateAgentParams{Name: "wp-prod", Mode: "auto", WatchPaths: []string{"/var/www/wp"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	payload := `[{"source_ip":"203.0.113.88","method":"POST","path":"/wp-comments-post.php","category":"xss","severity":"medium","action":"blocked","rule_id":"rule_builtin_xss","rule_name":"XSS Script, Event & URI Injection","status_code":403}]`
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/agent/traffic", strings.NewReader(payload))
+	req.Header.Set("Authorization", "Bearer "+bundle.AgentToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on traffic ingest, got %d", resp.StatusCode)
+	}
+
+	notifs, err := store.ListNotifications(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, n := range notifs {
+		if n.Type == "attack" && strings.Contains(n.Title, "XSS") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected attack notification for medium-severity blocked XSS, got %+v", notifs)
+	}
+}

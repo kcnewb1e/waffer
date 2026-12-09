@@ -345,6 +345,7 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 
 	ch := make(chan shared.NotificationEvent, 32)
 	s.sseMu.Lock()
@@ -578,7 +579,7 @@ func (s *Server) handleAgentTraffic(w http.ResponseWriter, r *http.Request, ag *
 		if err := s.store.SaveTrafficEvent(ev); err != nil {
 			continue
 		}
-		if ev.Severity == "critical" || ev.Severity == "high" {
+		if ev.Action == "blocked" || ev.Action == "hardened" || ev.Severity == "critical" || ev.Severity == "high" || ev.Severity == "medium" {
 			s.emitNotification(shared.NotificationEvent{
 				Type:      "attack",
 				Severity:  ev.Severity,
