@@ -96,9 +96,18 @@ var skipDirs = map[string]bool{
 	"dist": true, "build": true, "__pycache__": true, ".venv": true, "venv": true,
 }
 
+type fileScanCacheEntry struct {
+	size      int64
+	modNano   int64
+	findings  []shared.Finding
+	endpoints []shared.EndpointInfo
+}
+
 type Scanner struct {
 	maxSizeBytes int64
 	workers      int
+	cacheMu      sync.Mutex
+	cache        map[string]fileScanCacheEntry
 }
 
 func NewScanner(maxScanKB, workers int) *Scanner {
@@ -111,6 +120,7 @@ func NewScanner(maxScanKB, workers int) *Scanner {
 	return &Scanner{
 		maxSizeBytes: int64(maxScanKB) * 1024,
 		workers:      workers,
+		cache:        make(map[string]fileScanCacheEntry),
 	}
 }
 
@@ -225,8 +235,8 @@ func (s *Scanner) EnumerateAndScan(agentID string, watchPaths []string, observed
 					}
 					mu.Unlock()
 				}
-				// Gentle I/O pacing for low-spec VPS
-				time.Sleep(2 * time.Millisecond)
+				// Gentle I/O pacing only when reading uncached files
+				time.Sleep(500 * time.Microsecond)
 			}
 		}()
 	}
@@ -247,6 +257,21 @@ func (s *Scanner) EnumerateAndScan(agentID string, watchPaths []string, observed
 }
 
 func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shared.EndpointInfo) {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() == 0 || info.Size() > s.maxSizeBytes {
+		return nil, nil
+	}
+	size := info.Size()
+	modNano := info.ModTime().UnixNano()
+	if s.cache != nil {
+		s.cacheMu.Lock()
+		cached, ok := s.cache[path]
+		s.cacheMu.Unlock()
+		if ok && cached.size == size && cached.modNano == modNano {
+			return cached.findings, cached.endpoints
+		}
+	}
+
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil
@@ -265,79 +290,122 @@ func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shar
 	var findings []shared.Finding
 	var endpoints []shared.EndpointInfo
 
-	// Extract API routes if code file
-	for _, m := range rxExpressRoute.FindAllStringSubmatch(content, 20) {
-		endpoints = append(endpoints, shared.EndpointInfo{Method: strings.ToUpper(m[1]), Path: m[2], Source: "code"})
-	}
-	for _, m := range rxGoRoute.FindAllStringSubmatch(content, 20) {
-		meth := m[1]
-		if meth == "" {
-			meth = "ANY"
-		}
-		endpoints = append(endpoints, shared.EndpointInfo{Method: meth, Path: m[2], Source: "code"})
-	}
-	for _, m := range rxPyRoute.FindAllStringSubmatch(content, 20) {
-		endpoints = append(endpoints, shared.EndpointInfo{Method: "ANY", Path: m[1], Source: "code"})
-	}
-	for _, m := range rxLaravelRoute.FindAllStringSubmatch(content, 20) {
-		endpoints = append(endpoints, shared.EndpointInfo{Method: strings.ToUpper(m[1]), Path: m[2], Source: "code"})
-	}
-
-	// Line-by-line signature scan with smart surrounding context
 	lowerPath := strings.ToLower(filepath.ToSlash(path))
+	ext := strings.ToLower(filepath.Ext(path))
 	isMinifiedJS := strings.HasSuffix(lowerPath, ".min.js") || strings.HasSuffix(lowerPath, ".bundle.js")
 
-	lines := strings.Split(content, "\n")
-	matchedRules := map[string]bool{}
+	// Extract API routes scoped by file extension so non-route assets skip unnecessary regex scans
+	if !isMinifiedJS {
+		switch ext {
+		case ".js", ".mjs", ".ts", ".jsx", ".tsx":
+			for _, m := range rxExpressRoute.FindAllStringSubmatch(content, 20) {
+				endpoints = append(endpoints, shared.EndpointInfo{Method: strings.ToUpper(m[1]), Path: m[2], Source: "code"})
+			}
+		case ".go":
+			for _, m := range rxGoRoute.FindAllStringSubmatch(content, 20) {
+				meth := m[1]
+				if meth == "" {
+					meth = "ANY"
+				}
+				endpoints = append(endpoints, shared.EndpointInfo{Method: meth, Path: m[2], Source: "code"})
+			}
+		case ".py":
+			for _, m := range rxPyRoute.FindAllStringSubmatch(content, 20) {
+				endpoints = append(endpoints, shared.EndpointInfo{Method: "ANY", Path: m[1], Source: "code"})
+			}
+		case ".php":
+			for _, m := range rxLaravelRoute.FindAllStringSubmatch(content, 20) {
+				endpoints = append(endpoints, shared.EndpointInfo{Method: strings.ToUpper(m[1]), Path: m[2], Source: "code"})
+			}
+		}
+	}
 
-	for idx, line := range lines {
-		lineNo := idx + 1
-		var normLine string
-		normComputed := false
-		for _, sig := range scanSignatures {
-			if matchedRules[sig.Name] {
-				continue
+	// Whole-file signature scan; split lines lazily only when a signature actually matches
+	var lines []string
+	var normContent string
+	normComputed := false
+	getLines := func() []string {
+		if lines == nil {
+			lines = strings.Split(content, "\n")
+		}
+		return lines
+	}
+
+	for _, sig := range scanSignatures {
+		loc := sig.Regex.FindStringIndex(content)
+		matchedNormalized := false
+		if loc == nil && sig.Category == "judol" && !isMinifiedJS && ext != ".svg" && ext != ".xml" && len(content) <= 128*1024 {
+			if !normComputed {
+				normContent = NormalizeJudolText(content)
+				normComputed = true
 			}
-			loc := sig.Regex.FindStringIndex(line)
-			if loc == nil && sig.Category == "judol" && !isMinifiedJS && len(line) <= 8192 {
-				if !normComputed {
-					normLine = NormalizeJudolText(line)
-					normComputed = true
+			if normContent != "" {
+				if nloc := sig.Regex.FindStringIndex(normContent); nloc != nil {
+					loc = nloc
+					matchedNormalized = true
 				}
-				if normLine != "" {
-					loc = sig.Regex.FindStringIndex(normLine)
+			}
+		}
+		if loc == nil {
+			continue
+		}
+
+		fileLines := getLines()
+		lineNo := 1
+		var snip string
+		if !matchedNormalized {
+			// Locate exact line index for context snippet and minified-JS sink validation
+			lineNo = 1 + strings.Count(content[:loc[0]], "\n")
+			idx := lineNo - 1
+			if idx >= 0 && idx < len(fileLines) {
+				lineStart := strings.LastIndexByte(content[:loc[0]], '\n') + 1
+				relStart := loc[0] - lineStart
+				relEnd := loc[1] - lineStart
+				if relEnd > len(fileLines[idx]) {
+					relEnd = len(fileLines[idx])
 				}
+				if sig.Category == "obfuscation" && isMinifiedJS {
+					win := extractMatchWindow(fileLines[idx], relStart, relEnd, 1000)
+					if !rxDangerousJSSink.MatchString(win) && !strings.Contains(win, `\x`) {
+						continue
+					}
+				}
+				snip = extractContextSnippet(fileLines, idx, relStart, relEnd, 540)
 			}
-			if loc == nil {
-				continue
-			}
-			// Suppress benign String.fromCharCode tables inside standard minified JS unless paired with dangerous sinks
-			if sig.Category == "obfuscation" && isMinifiedJS {
-				win := extractMatchWindow(line, loc[0], loc[1], 1000)
-				if !rxDangerousJSSink.MatchString(win) && !strings.Contains(win, `\x`) {
+		} else {
+			// Locate the matching normalized line for accurate line reporting
+			for idx, l := range fileLines {
+				if len(l) > 8192 {
 					continue
 				}
+				if nl := NormalizeJudolText(l); nl != "" {
+					if nloc := sig.Regex.FindStringIndex(nl); nloc != nil {
+						lineNo = idx + 1
+						snip = extractContextSnippet(fileLines, idx, 0, len(l), 540)
+						break
+					}
+				}
 			}
-
-			matchedRules[sig.Name] = true
-			snip := extractContextSnippet(lines, idx, loc[0], loc[1], 540)
-			findings = append(findings, shared.Finding{
-				AgentID:     agentID,
-				Category:    sig.Category,
-				Severity:    sig.Severity,
-				FilePath:    path,
-				FileHash:    hashHex,
-				LineNumber:  lineNo,
-				RuleMatched: sig.Name,
-				Snippet:     snip,
-				Status:      "open",
-				DetectedAt:  time.Now().UTC(),
-			})
+			if snip == "" {
+				snip = extractMatchWindow(normContent, loc[0], loc[1], 540)
+			}
 		}
+
+		findings = append(findings, shared.Finding{
+			AgentID:     agentID,
+			Category:    sig.Category,
+			Severity:    sig.Severity,
+			FilePath:    path,
+			FileHash:    hashHex,
+			LineNumber:  lineNo,
+			RuleMatched: sig.Name,
+			Snippet:     snip,
+			Status:      "open",
+			DetectedAt:  time.Now().UTC(),
+		})
 	}
 
 	// Extra heuristic: executable/script file inside upload directories
-	ext := strings.ToLower(filepath.Ext(path))
 	if (strings.Contains(lowerPath, "/uploads/") || strings.Contains(lowerPath, "/wp-content/uploads/") || strings.Contains(lowerPath, "/images/")) &&
 		(ext == ".php" || ext == ".phtml" || ext == ".phar" || ext == ".aspx" || ext == ".jsp") && len(findings) == 0 {
 		findings = append(findings, shared.Finding{
@@ -352,6 +420,20 @@ func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shar
 			Status:      "open",
 			DetectedAt:  time.Now().UTC(),
 		})
+	}
+
+	if s.cache != nil {
+		s.cacheMu.Lock()
+		if len(s.cache) > 25000 {
+			s.cache = make(map[string]fileScanCacheEntry)
+		}
+		s.cache[path] = fileScanCacheEntry{
+			size:      size,
+			modNano:   modNano,
+			findings:  findings,
+			endpoints: endpoints,
+		}
+		s.cacheMu.Unlock()
 	}
 
 	return findings, endpoints

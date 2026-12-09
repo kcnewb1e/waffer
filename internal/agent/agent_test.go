@@ -909,3 +909,43 @@ func TestShadowRuleNeverShadowsBlockRule(t *testing.T) {
 		t.Fatalf("expected active block rule to win over shadow rules, got blocked=%v rule=%+v", blocked, rule)
 	}
 }
+
+func TestScannerPerformanceAndCacheAccuracy(t *testing.T) {
+	dir := t.TempDir()
+	cleanPHP := strings.Repeat("<?php // wordpress benign helper line\n$x = 1 + 2;\n", 40)
+	for i := 0; i < 200; i++ {
+		name := filepath.Join(dir, fmt.Sprintf("module_%03d.php", i))
+		if err := os.WriteFile(name, []byte(cleanPHP), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Large minified JS bundle must skip heavy normalization without blocking
+	minJS := strings.Repeat("var a=1;function f(){return 42;}", 500)
+	if err := os.WriteFile(filepath.Join(dir, "vendor.min.js"), []byte(minJS), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Obfuscated judol on line 3
+	judolFile := filepath.Join(dir, "promo.php")
+	if err := os.WriteFile(judolFile, []byte("<?php\n$ok = true;\necho 'S10t G4c0r H4r1 1n1';\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	sc := NewScanner(2048, 2)
+	t0 := time.Now()
+	_, findings1 := sc.EnumerateAndScan("agt_perf", []string{dir}, nil)
+	d1 := time.Since(t0)
+	if len(findings1) != 1 || findings1[0].Category != "judol" || findings1[0].LineNumber != 3 {
+		t.Fatalf("expected 1 judol finding on line 3, got %+v", findings1)
+	}
+	if d1 > 5*time.Second {
+		t.Fatalf("expected fast initial scan (<5s for 202 files), took %v", d1)
+	}
+
+	// Second run on unchanged files should hit cache in sub-second
+	t1 := time.Now()
+	_, findings2 := sc.EnumerateAndScan("agt_perf", []string{dir}, nil)
+	d2 := time.Since(t1)
+	if len(findings2) != 1 || d2 > 2*time.Second {
+		t.Fatalf("expected fast cached rescan preserving finding, took %v findings=%+v", d2, findings2)
+	}
+}
