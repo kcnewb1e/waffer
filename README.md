@@ -29,9 +29,9 @@
   - **PHP Runtime Sensor**: Deploys an `open_basedir`-aware `auto_prepend_file` sensor inspecting GET/POST, file uploads, and rendered responses via low-latency local IPC, blocking attacks inline with `403`.
   - **Access Log Watcher**: Tails Nginx/Apache access logs in real time for reconnaissance, scanners, and behavioral bursts across any web stack.
   - **Malware & File Scanner**: Real-time `fsnotify` watcher and scheduled deep directory scanner with hybrid Judol obfuscation classification.
-- **In-Memory RE2 Core & Agentic Defense**
-  Evaluates URL-decoded queries and `application/x-www-form-urlencoded` / JSON POST bodies (up to 64 KB) against 14 built-in core rules:
-  - Injection & Exploitation: **SQLi**, **XSS** (script, event handlers, URI schemes, SVG/stored forms), **LFI / Path Traversal**, **OS RCE**, **SSTI**, **SSRF**, **XXE / XSLT / SSI**, **NoSQL**, **Prototype Pollution / Deserialization**, **CRLF / Log4Shell (JNDI) / LDAP**, and **Webshell Execution**.
+- **In-Memory RE2 Core, Judol Defense & Anti-Evasion**
+  Evaluates normalized queries, `application/x-www-form-urlencoded`, and JSON POST bodies (up to 64 KB) against **15 built-in RE2 rules** plus our **Pure-Go Hybrid Judol Classifier**:
+  - Injection & Exploitation: **SQLi** (with `/*!50000...*/` & `/**/` comment unwrap), **XSS** (plain, fullwidth, HTML entity, UTF-7), **LFI / Path Traversal**, **OS RCE**, **SSTI**, **SSRF**, **XXE / XSLT / SSI**, **NoSQL**, **Prototype Pollution / Deserialization**, **CRLF / Log4Shell (JNDI) / LDAP**, **Webshell Execution**, and **Obfuscated Gambling (Judol) Spam**.
   - Reconnaissance & Agentic Attacks: Automated scanner signatures (`sqlmap`, `nuclei`, `artex-*`), canary headers/probes, unsigned `alg=none` JWT probes, plus behavioral detectors for **User-Agent rotation bursts**, **route enumeration bursts**, and **4xx probe storms**.
 - **AI Self-Hardening & Production Guardrails**
   Correlates bypassed anomalies (secret/error leaks, reflected XSS/CSTI, evasion suspects, and post-request file drops) and synthesizes scoped Go RE2 virtual patches using your external LLM key (Gemini, OpenAI, Anthropic, or OpenAI-compatible) or deterministic fallback. Every auto-rule passes **clean-corpus validation**, **Shadow Mode / 7-day TTL**, **per-IP rate & daily AI budget limits**, an **automatic Circuit Breaker**, and a **Kill Switch**, tracked in a tamper-evident **hash-chained Audit Log**.
@@ -49,6 +49,29 @@
 | **PHP Runtime Sensor** | Inline pre/post request & response inspection | Active Block (`403`) | Nginx / Apache + PHP-FPM (`auto_prepend_file`) |
 | **Access Log Watcher** | Real-time HTTP log & behavioral burst analysis | Alert & Self-Harden | Any HTTP stack writing access logs |
 | **File & Judol Scanner** | Real-time upload & webroot integrity scanning | Finding + AI Triage | Webshells, backdoors & Judol injections |
+
+---
+
+## Core Protection Workflows
+
+### 1. Request Inspection & Anti-Evasion Pipeline
+
+![Waffer Request Inspection and Anti-Evasion Pipeline](docs/flow-defense-pipeline.jpg)
+
+1. **Gate & Pre-Filter**: Checks trusted CIDR/path allowlists and deduplicates overlapping PHP Sensor and Nginx log events within a 2-second window.
+2. **Multi-Layer Normalization**: Decodes double URL-encoding, JSON `\u00XX`, HTML entities (`&#60;`), and UTF-7 (`+ADw-`), strips zero-width / fullwidth obfuscations, unwraps MySQL conditional/inline comments (`/*!50000...*/`, `/**/`), and runs the Pure-Go Judol normalizer (spaced-letter collapse, homoglyphs, leetspeak).
+3. **Parallel Detection Engines**: Evaluates traffic simultaneously across the **15 in-memory RE2 rules**, the **Pure-Go Hybrid Judol Classifier** (two-signal gate `score >= 4.5`), and the **Behavioral & Agentic Burst Detector**.
+4. **Mitigation & Post-Response Scan**: Malicious payloads return a generic `403` JSON block (`{"blocked":true}`); clean traffic proceeds to the app and undergoes asynchronous post-response checks for leaks, 500 errors, reflected XSS, and stored Judol content.
+
+### 2. AI Self-Hardening & Production Guardrails
+
+![Waffer AI Self-Hardening and Production Guardrails](docs/flow-self-hardening.jpg)
+
+1. **Bypass Anomaly Trigger**: Captures post-response secret/SQL leaks, `500` errors on suspicious inputs, reflected XSS/CSTI, evasion suspects, and post-request file drops.
+2. **Throttling & Dedup Gate**: Absorbs burst repeats with a semantic incident cache (0 LLM calls), enforced alongside per-IP rate limits and a daily AI call budget cap.
+3. **Virtual Patch Synthesis**: Generates a scoped Go RE2 virtual patch + path prefix via your configured AI provider (Gemini, OpenAI, Anthropic, or compatible) with deterministic fallback.
+4. **Safety Validation & Guardrails**: Every synthesized rule must pass clean-corpus false-positive checks, receives a 7-day auto-expiry TTL, and is recorded in a tamper-evident hash-chained audit log.
+5. **Auto-Arm & Circuit Breaker**: Immediately arms the rule on the agent engine; if blocks spike (`>= 25` hits in 60s), the circuit breaker automatically demotes the rule to `shadow` alongside an admin Kill Switch.
 
 ---
 
