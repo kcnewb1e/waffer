@@ -1,47 +1,53 @@
-# Waffer - Lightweight Agentic WAF
+<div align="center">
+  <img src="web/logo.png" alt="Waffer Logo" width="88" />
+  <h1>Waffer - Lightweight Agentic WAF</h1>
+  <p>
+    <strong>Agentic Web Application Firewall (WAF)</strong> with Zero-Config Host Sensors, Auto-Port Reverse Proxy, Malware &amp; Gambling-Injection (Judol) Scanner, and Autonomous AI Self-Hardening.
+  </p>
 
-> Simple, clean, and lightweight **Agentic Web Application Firewall (WAF)** with Malware & Gambling-Injection (Judol) Scanner, Server/API Enumeration, and AI-Powered Self-Hardening.
-
-![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat-square&logo=go&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white)
-![Platform](https://img.shields.io/badge/Agent-Linux%20%7C%20Windows-10B981?style=flat-square)
-![License](https://img.shields.io/badge/Architecture-Master--Agent-3B82F6?style=flat-square)
-
----
-
-## Core Capabilities
-
-- **Server & API Enumeration + Fast Malware/Judol Scanner**
-  Maps webroots, tech stack, open local ports, and API routes. Scans files with throttled workers + real-time file watcher (`fsnotify`) to catch webshells, backdoors, heavy obfuscation, and online gambling (judol) SEO/cloaking injections, then pushes instant alerts to the web dashboard.
-- **Low-Overhead Traffic WAF**
-  Inline Reverse Proxy WAF evaluating SQLi, XSS, RCE, LFI, sensitive file probes, and webshell execution attempts in-memory.
-- **AI Self-Hardening Loop (Auto-Immune)**
-  Correlates bypassed attacks (response error/secret leaks or post-request file drops) and sends sanitized telemetry to your external AI API Key (Gemini, OpenAI, Anthropic, or OpenAI-compatible). Generates a scoped virtual-patch rule and pushes it directly to the Agent so the same exploit payload is blocked on the next attempt.
-- **One-Click Master & Unique Per-Agent Installers**
-  - **Master Panel:** Runs in Docker (`docker compose up -d --build`) with zero external DB setup (embedded SQLite + embedded UI).
-  - **Agents:** Each target web/API gets its own unique `Agent ID` + `Token` with 1-line Linux (`curl | sudo bash`) and Windows (`irm | iex` / 1-click `.bat`) installers.
-- **Clean Infographics & Real-Time Alerts**
-  Live SSE web notifications + clean analytics breakdown by **Hour / Day / Month / Year**, by **Finding Category**, and **Per Agent**.
+  <p>
+    <img src="https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.24+" />
+    <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Ready" />
+    <img src="https://img.shields.io/badge/Agent-Linux%20%7C%20macOS%20%7C%20Windows-10B981?style=flat-square" alt="Cross-Platform Agent" />
+    <img src="https://img.shields.io/badge/Severity-Bugcrowd%20VRT-EF4444?style=flat-square" alt="Bugcrowd VRT" />
+    <img src="https://img.shields.io/badge/Architecture-Master--Agent-3B82F6?style=flat-square" alt="Master-Agent Architecture" />
+  </p>
+</div>
 
 ---
 
 ## Architecture
 
-```text
-  [ Visitors / Attackers ]
-             |
-             v
-  +----------------------+       HTTPS (Heartbeat / Findings / Incidents)
-  |  Waffer Agent (Go)   | ---------------------------------------------> +-------------------------+
-  |  Linux & Windows     | <--------------------------------------------- |  Waffer Master (Docker) |
-  |  - Reverse Proxy WAF |       Synced Rules & AI Virtual Patches        |  - SQLite + Clean UI    |
-  |  - Malware/Judol Scan|                                                |  - External AI Engine   |
-  |  - API Enumerator    |                                                |  - Unique Installers    |
-  +----------------------+                                                +-------------------------+
-             |
-             v
-  [ Web Server / API App ]
-```
+![Waffer Architecture](docs/architecture.jpg)
+
+---
+
+## Key Capabilities
+
+- **Multi-Mode Traffic Protection**
+  - **Inline Reverse Proxy (`proxy`)**: Sits cleanly in front of any HTTP/API backend (PHP, Node.js, Python, Go, Docker). Supports dynamic free-port allocation (`auto` across `:8880`..`:8980` with automatic `EADDRINUSE` collision fallback) and 1-click detected local port selection.
+  - **Zero-Config Auto (`auto`)**: Automatically discovers webroots, access logs, and PHP-FPM pools; deploys an `auto_prepend_file` **PHP Runtime Sensor** (`open_basedir`-aware), real-time **Access Log Watcher**, and **Malware/File Scanner**.
+  - **Monitor Only (`monitor`)**: Audits requests, payload decoding, and anomalies without blocking live traffic.
+- **In-Memory RE2 Core & Agentic Defense**
+  Evaluates URL-decoded queries and `application/x-www-form-urlencoded` / JSON POST bodies (up to 64 KB) against 14 built-in core rules:
+  - Injection & Exploitation: **SQLi**, **XSS** (script, event handlers, URI schemes, SVG/stored forms), **LFI / Path Traversal**, **OS RCE**, **SSTI**, **SSRF**, **XXE / XSLT / SSI**, **NoSQL**, **Prototype Pollution / Deserialization**, **CRLF / Log4Shell (JNDI) / LDAP**, and **Webshell Execution**.
+  - Reconnaissance & Agentic Attacks: Automated scanner signatures (`sqlmap`, `nuclei`, `artex-*`), canary headers/probes, unsigned `alg=none` JWT probes, plus behavioral detectors for **User-Agent rotation bursts**, **route enumeration bursts**, and **4xx probe storms**.
+- **AI Self-Hardening & Production Guardrails**
+  Correlates bypassed anomalies (secret/error leaks, reflected XSS/CSTI, evasion suspects, and post-request file drops) and synthesizes scoped Go RE2 virtual patches using your external LLM key (Gemini, OpenAI, Anthropic, or OpenAI-compatible) or deterministic fallback. Every auto-rule passes **clean-corpus validation**, **Shadow Mode / 7-day TTL**, **per-IP rate & daily AI budget limits**, an **automatic Circuit Breaker**, and a **Kill Switch**, tracked in a tamper-evident **hash-chained Audit Log**.
+- **Malware, Backdoor & Gambling-Injection (Judol) Scanner**
+  Real-time `fsnotify` file watcher and throttled directory scanner detecting PHP/ASP.NET/Node webshells, reverse shells, obfuscated blobs, unauthorized scripts in upload directories, and Indonesian online gambling (judol) SEO/cloaking redirects, with optional AI verification & SHA-256 verdict caching.
+- **Bugcrowd VRT Severity Calibration & Live Inspector**
+  Standardized priority alignment (`critical`, `high`, `medium`, `low`), Elastic-style stacked HTTP Request/Response Inspector (full headers, body, and upstream response sample), real-time SSE toast/badge notifications, and interactive time-series infographics.
+
+---
+
+## Protection Modes at a Glance
+
+| Mode | Best For | Blocking | Host Components Active |
+| :--- | :--- | :--- | :--- |
+| **`auto` (Zero-Config)** | Production VPS (Nginx / Apache + PHP-FPM) | Yes | PHP Runtime Sensor + Access Log Watcher + File Scanner |
+| **`proxy` (Reverse Proxy)** | Node.js / Python / Go / Docker / Local Labs | Yes | Inline HTTP Reverse Proxy WAF (`auto` port + HTTP capture) |
+| **`monitor` (Audit Only)** | Safe onboarding & dry-run tuning | No | Same host sensors as `auto`, telemetry/alerts only |
 
 ---
 
@@ -51,7 +57,7 @@
 
 **Linux / macOS:**
 ```bash
-git clone <YOUR_REPO_URL> waffer
+git clone https://github.com/kcnewb1e/waffer.git
 cd waffer
 chmod +x install-master.sh
 ./install-master.sh
@@ -63,28 +69,28 @@ chmod +x install-master.sh
 ```
 
 Open `http://YOUR-SERVER-IP:9090` in your browser:
-1. Create your admin password on **Initial Setup** (set `Public URL` if using a domain/HTTPS).
-2. Go to **Settings & AI Key** to configure your External AI API Key and run **Test Koneksi AI**.
+1. Set your Admin Password and `Public URL` on **Initial Setup**.
+2. Open **Settings** to configure your **Trusted IPs / CIDRs Allowlist** (kept empty by default so local tests are inspected) and optional **External AI Provider & Budget**.
 
-### 2. Install Agent on Target Web/API Servers
+### 2. Install Agent on Target Servers
 
-1. Click **+ Tambah Agent** in the Master Panel.
-2. Enter your app name, protection mode (`proxy` or `monitor`), ports, and webroot paths.
-3. Run the generated unique installer on the target server:
-   - **Linux:** `curl -sSL https://your-master/install/<token>.sh | sudo bash`
-   - **Windows:** `irm https://your-master/install/<token>.ps1 | iex` (or download the 1-click `.bat` installer)
+1. Open **Agents** -> **+ Add New Agent** in the Master Panel.
+2. Choose Protection Mode (`auto`, `monitor`, or `proxy`). In `proxy` mode, leave **WAF Listen Port** blank (`auto`) and fill **Upstream App URL** (e.g. `http://127.0.0.1:8080`).
+3. Run the generated unique installer on the target machine:
+   - **Linux / macOS:** `curl -sSL https://your-master/install/<token>.sh | sudo bash` (`systemd` on Linux, `launchd` on macOS)
+   - **Windows:** `irm https://your-master/install/<token>.ps1 | iex` (or download the 1-click elevated `.bat` installer)
 
 ---
 
 ## Local Development
 
 ```bash
-# Run unit & integration tests
-go test -v ./...
+# Run all Go unit & integration tests
+go test -count=1 -v ./...
 
-# Build Master + Linux & Windows Agent binaries into ./dist
+# Cross-compile Master + Linux/macOS/Windows Agent binaries into ./dist
 make build-all
 
-# Run Master locally
+# Run Master Panel locally
 make run-master
 ```
