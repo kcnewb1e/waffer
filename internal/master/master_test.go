@@ -543,6 +543,9 @@ func TestBuiltinPayloadsAllTheThingsRules(t *testing.T) {
 		if !ok || matched.Category != a.want {
 			t.Fatalf("attack %q (%s): expected match category %s, got ok=%v matched=%+v", a.name, a.query+a.path+a.body, a.want, ok, matched)
 		}
+		if matched.ID == "rule_builtin_xss" && matched.Severity != "high" {
+			t.Fatalf("expected rule_builtin_xss severity to be high, got %q", matched.Severity)
+		}
 	}
 
 	// Clean traffic corpus including a tech/security blog (must produce ZERO false positives!)
