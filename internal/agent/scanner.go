@@ -256,6 +256,90 @@ func (s *Scanner) EnumerateAndScan(agentID string, watchPaths []string, observed
 	return rep, findings
 }
 
+func containsAny(hay string, needles ...string) bool {
+	for _, n := range needles {
+		if strings.Contains(hay, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func sigMatchesFastGate(sigName, lower, ext string) bool {
+	switch sigName {
+	case "PHP Eval Base64/Inflate Webshell":
+		return containsAny(lower, "base64_decode", "gzinflate", "gzuncompress", "str_rot13")
+	case "PHP Command Execution Input":
+		return strings.Contains(lower, "$_") && containsAny(lower, "shell_exec", "passthru", "system", "proc_open", "popen")
+	case "Known Webshell Signature (WSO/b374k/c99/FilesMan)":
+		return containsAny(lower, "filesman", "b374k", "c99shell", "r57shell", "wso ", "indoxploit", "alfa")
+	case "Reverse Shell Payload":
+		return containsAny(lower, "/dev/tcp/", "bash -i", "fsockopen", "nc -e")
+	case "ASP.NET / Node Command Shell":
+		return containsAny(lower, "process.start", "child_process")
+	case "Agentic Attack Probe / Persistence Artifact":
+		return containsAny(lower, "artex", "artx", "zzartx0000")
+	case "Judi Online Keyword / Spam Injection":
+		return containsAny(lower, "slot", "gacor", "maxwin", "scatter", "rungkad", "auto jp", "rollingan", "bocoran", "server thailand", "modal receh", "link alternatif", "bandar", "situs judi", "judi bola", "taruhan bola", "agen ", "mix parlay", "sbobet", "ibcbet", "depo pulsa")
+	case "Cloaking Googlebot / Search Crawler Redirect":
+		return containsAny(lower, "googlebot", "bingbot", "slurp")
+	case "Malicious .htaccess Gambling Redirect":
+		return ext == ".htaccess" && strings.Contains(lower, "rewriterule")
+	case "Hidden SEO Spam Link Block":
+		return strings.Contains(lower, "<a ") && containsAny(lower, "display", "visibility", "-9999px")
+	case "Hex / CharCode Obfuscated Blob":
+		return containsAny(lower, `\x`, "chr(", "fromcharcode")
+	default:
+		return true
+	}
+}
+
+// hasJudolObfuscationCue quickly checks in one linear byte pass whether text contains mixed letter+leet digits,
+// spaced single-letter sequences, or non-ASCII homoglyph bytes before invoking full Judol normalization.
+func hasJudolObfuscationCue(s string) bool {
+	spacedSingles := 0
+	inTok := false
+	tokLen := 0
+	hasLetter := false
+	hasLeetDigit := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 0x80 {
+			return true
+		}
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		isDigit := c >= '0' && c <= '9'
+		if isAlpha || isDigit || c == '@' || c == '$' {
+			if !inTok {
+				inTok = true
+				tokLen = 0
+				hasLetter = false
+				hasLeetDigit = false
+			}
+			tokLen++
+			if isAlpha {
+				hasLetter = true
+			} else if c == '0' || c == '1' || c == '3' || c == '4' || c == '5' || c == '7' || c == '@' || c == '$' {
+				hasLeetDigit = true
+			}
+			if hasLetter && hasLeetDigit && tokLen >= 4 {
+				return true
+			}
+		} else {
+			if inTok && tokLen == 1 {
+				spacedSingles++
+				if spacedSingles >= 4 {
+					return true
+				}
+			} else if c != ' ' && c != '\t' {
+				spacedSingles = 0
+			}
+			inTok = false
+		}
+	}
+	return false
+}
+
 func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shared.EndpointInfo) {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() == 0 || info.Size() > s.maxSizeBytes {
@@ -320,10 +404,12 @@ func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shar
 		}
 	}
 
-	// Whole-file signature scan; split lines lazily only when a signature actually matches
+	// Whole-file signature scan with cheap substring pre-gates; split lines lazily only on match
+	lowerContent := strings.ToLower(content)
 	var lines []string
 	var normContent string
 	normComputed := false
+	shouldCheckNorm := !isMinifiedJS && ext != ".svg" && ext != ".xml" && len(content) <= 128*1024
 	getLines := func() []string {
 		if lines == nil {
 			lines = strings.Split(content, "\n")
@@ -332,14 +418,19 @@ func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shar
 	}
 
 	for _, sig := range scanSignatures {
-		loc := sig.Regex.FindStringIndex(content)
+		var loc []int
+		if sigMatchesFastGate(sig.Name, lowerContent, ext) {
+			loc = sig.Regex.FindStringIndex(content)
+		}
 		matchedNormalized := false
-		if loc == nil && sig.Category == "judol" && !isMinifiedJS && ext != ".svg" && ext != ".xml" && len(content) <= 128*1024 {
+		if loc == nil && sig.Category == "judol" && shouldCheckNorm {
 			if !normComputed {
-				normContent = NormalizeJudolText(content)
 				normComputed = true
+				if hasJudolObfuscationCue(content) {
+					normContent = NormalizeJudolText(content)
+				}
 			}
-			if normContent != "" {
+			if normContent != "" && sigMatchesFastGate(sig.Name, normContent, ext) {
 				if nloc := sig.Regex.FindStringIndex(normContent); nloc != nil {
 					loc = nloc
 					matchedNormalized = true
@@ -508,16 +599,26 @@ func probeLocalPorts() []shared.PortInfo {
 		{8443, "https-alt"}, {8888, "app"}, {9000, "php-fpm/app"}, {9001, "app"},
 		{9091, "app"}, {3306, "mysql"}, {5432, "postgres"}, {6379, "redis"}, {27017, "mongodb"},
 	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
 	var open []shared.PortInfo
 	for _, c := range candidates {
-		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", itoa(c.port)), 120*time.Millisecond)
-		if err == nil {
-			_ = conn.Close()
-			open = append(open, shared.PortInfo{
-				Port: c.port, Protocol: "tcp", State: "open", Service: c.svc,
-			})
-		}
+		c := c
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", itoa(c.port)), 120*time.Millisecond)
+			if err == nil {
+				_ = conn.Close()
+				mu.Lock()
+				open = append(open, shared.PortInfo{
+					Port: c.port, Protocol: "tcp", State: "open", Service: c.svc,
+				})
+				mu.Unlock()
+			}
+		}()
 	}
+	wg.Wait()
 	return open
 }
 
