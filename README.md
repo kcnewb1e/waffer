@@ -2,7 +2,7 @@
   <img src="web/logo.png" alt="Waffer Logo" width="88" />
   <h1>Waffer - Lightweight Agentic WAF</h1>
   <p>
-    <strong>Agentic Web Application Firewall (WAF)</strong> with Zero-Config Host Sensors, Auto-Port Reverse Proxy, Malware &amp; Gambling-Injection (Judol) Scanner, and Autonomous AI Self-Hardening.
+    <strong>Agentic Web Application Firewall (WAF)</strong> with Trademark <strong>Zero-Config Auto</strong> Host Sensors, Malware &amp; Gambling-Injection (Judol) Scanner, and Autonomous AI Self-Hardening.
   </p>
 
   <p>
@@ -24,10 +24,11 @@
 
 ## Key Capabilities
 
-- **Multi-Mode Traffic Protection**
-  - **Inline Reverse Proxy (`proxy`)**: Sits cleanly in front of any HTTP/API backend (PHP, Node.js, Python, Go, Docker). Supports dynamic free-port allocation (`auto` across `:8880`..`:8980` with automatic `EADDRINUSE` collision fallback) and 1-click detected local port selection.
-  - **Zero-Config Auto (`auto`)**: Automatically discovers webroots, access logs, and PHP-FPM pools; deploys an `auto_prepend_file` **PHP Runtime Sensor** (`open_basedir`-aware), real-time **Access Log Watcher**, and **Malware/File Scanner**.
-  - **Monitor Only (`monitor`)**: Audits requests, payload decoding, and anomalies without blocking live traffic.
+- **Zero-Config Auto Protection (Single Trademark Mode)**
+  Install once and Waffer automatically discovers webroots, access logs, and PHP-FPM pools with zero port or reverse-proxy rewiring:
+  - **PHP Runtime Sensor**: Deploys an `open_basedir`-aware `auto_prepend_file` sensor inspecting GET/POST, file uploads, and rendered responses via low-latency local IPC, blocking attacks inline with `403`.
+  - **Access Log Watcher**: Tails Nginx/Apache access logs in real time for reconnaissance, scanners, and behavioral bursts across any web stack.
+  - **Malware & File Scanner**: Real-time `fsnotify` watcher and scheduled deep directory scanner with hybrid Judol obfuscation classification.
 - **In-Memory RE2 Core & Agentic Defense**
   Evaluates URL-decoded queries and `application/x-www-form-urlencoded` / JSON POST bodies (up to 64 KB) against 14 built-in core rules:
   - Injection & Exploitation: **SQLi**, **XSS** (script, event handlers, URI schemes, SVG/stored forms), **LFI / Path Traversal**, **OS RCE**, **SSTI**, **SSRF**, **XXE / XSLT / SSI**, **NoSQL**, **Prototype Pollution / Deserialization**, **CRLF / Log4Shell (JNDI) / LDAP**, and **Webshell Execution**.
@@ -41,13 +42,13 @@
 
 ---
 
-## Protection Modes at a Glance
+## Zero-Config Auto Stack at a Glance
 
-| Mode | Best For | Blocking | Host Components Active |
+| Layer | Role | Action | Coverage |
 | :--- | :--- | :--- | :--- |
-| **`auto` (Zero-Config)** | Production VPS (Nginx / Apache + PHP-FPM) | Yes | PHP Runtime Sensor + Access Log Watcher + File Scanner |
-| **`proxy` (Reverse Proxy)** | Node.js / Python / Go / Docker / Local Labs | Yes | Inline HTTP Reverse Proxy WAF (`auto` port + HTTP capture) |
-| **`monitor` (Audit Only)** | Safe onboarding & dry-run tuning | No | Same host sensors as `auto`, telemetry/alerts only |
+| **PHP Runtime Sensor** | Inline pre/post request & response inspection | Active Block (`403`) | Nginx / Apache + PHP-FPM (`auto_prepend_file`) |
+| **Access Log Watcher** | Real-time HTTP log & behavioral burst analysis | Alert & Self-Harden | Any HTTP stack writing access logs |
+| **File & Judol Scanner** | Real-time upload & webroot integrity scanning | Finding + AI Triage | Webshells, backdoors & Judol injections |
 
 ---
 
@@ -75,7 +76,7 @@ Open `http://YOUR-SERVER-IP:9090` in your browser:
 ### 2. Install Agent on Target Servers
 
 1. Open **Agents** -> **+ Add New Agent** in the Master Panel.
-2. Choose Protection Mode (`auto`, `monitor`, or `proxy`). In `proxy` mode, leave **WAF Listen Port** blank (`auto`) and fill **Upstream App URL** (e.g. `http://127.0.0.1:8080`).
+2. Protection runs in **Zero-Config Auto** (`auto`) by default. Optionally specify **Webroot / API Paths** (or leave blank for automatic discovery).
 3. Run the generated unique installer on the target machine:
    - **Linux / macOS:** `curl -sSL https://your-master/install/<token>.sh | sudo bash` (`systemd` on Linux, `launchd` on macOS)
    - **Windows:** `irm https://your-master/install/<token>.ps1 | iex` (or download the 1-click elevated `.bat` installer)

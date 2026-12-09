@@ -655,20 +655,9 @@
         </div>
         <div class="field-group">
           <label>Protection Mode</label>
-          <select id="ag-mode">
-            <option value="auto" selected>Zero-Config Auto (PHP Sensor + Log Watcher + Scanner)</option>
-            <option value="monitor">Monitor Only (Detect &amp; Log without Blocking)</option>
-            <option value="proxy">Inline Reverse Proxy (Dedicated Port for Node/Go/Docker)</option>
-          </select>
-        </div>
-        <div id="ag-proxy-fields" class="grid-2-tight hidden">
-          <div class="field-group">
-            <label>WAF Listen Port (optional)</label>
-            <input id="ag-listen" value="" placeholder="auto (auto-pick free port)" />
-          </div>
-          <div class="field-group">
-            <label>Upstream App URL</label>
-            <input id="ag-upstream" value="" placeholder="e.g. http://127.0.0.1:8082" />
+          <div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--border-soft);border-radius:10px;background:rgba(16,185,129,.08)">
+            <span class="pill pill-active">ZERO-CONFIG AUTO</span>
+            <span class="small muted">PHP Sensor + Log Watcher + Scanner</span>
           </div>
         </div>
         <div class="field-group">

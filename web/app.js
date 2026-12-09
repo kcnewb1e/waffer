@@ -864,7 +864,7 @@ async function loadAgentsView() {
       <div class="agent-stats">
         <div class="stat-cell">
           <span class="stat-lbl">Mode</span>
-          <span class="stat-val">${esc(a.mode === 'auto' ? 'Zero-Config Auto' : a.mode)}</span>
+          <span class="stat-val">Zero-Config Auto</span>
         </div>
         <div class="stat-cell">
           <span class="stat-lbl">Last Seen</span>
@@ -881,7 +881,7 @@ async function loadAgentsView() {
       </div>
       <div class="agent-foot">
         <div class="btn-row">
-          <button class="btn btn-primary small" data-tip="Inspect coverage, mode settings, and installers" onclick="openAgentDetail('${esc(a.id)}')">${ICONS.terminal}<span>Details</span></button>
+          <button class="btn btn-primary small" data-tip="Inspect coverage, path settings, and installers" onclick="openAgentDetail('${esc(a.id)}')">${ICONS.terminal}<span>Details</span></button>
           <button class="btn btn-ghost small" data-tip="Trigger full file & API scan now" onclick="triggerScan('${esc(a.id)}')">${ICONS.scan}<span>Scan</span></button>
         </div>
         <button class="btn btn-danger small" data-tip="Remove agent and delete its telemetry" onclick="deleteAgent('${esc(a.id)}')">${ICONS.trash}</button>
@@ -918,21 +918,12 @@ window.openAgentDetail = async (id) => {
     const badge = (on, extraHtml = '') => on
       ? `<span class="pill pill-active">ACTIVE</span>${extraHtml ? ' ' + extraHtml : ''}`
       : `<span class="pill pill-disabled">INACTIVE</span>${extraHtml ? ' ' + extraHtml : ''}`;
-    let proxyExtraHtml = '';
-    if (cov.inline_proxy && cov.proxy_listen) {
-      const proxyUrl = `http://127.0.0.1${cov.proxy_listen}`;
-      proxyExtraHtml = `<code style="font-size:11px;padding:2px 6px">${esc(proxyUrl)}</code> <span class="muted small">-&gt; ${esc(cov.proxy_upstream || a.upstream_url || '')}</span> <button type="button" class="btn btn-ghost small" style="padding:2px 8px;font-size:11px" onclick="copyText('${esc(proxyUrl)}')">${ICONS.copy}<span>Copy</span></button>`;
-      if (cov.proxy_note) proxyExtraHtml += `<div class="muted small" style="margin-top:4px">${esc(cov.proxy_note)}</div>`;
-    } else if (cov.proxy_note) {
-      proxyExtraHtml = `<span class="muted small">${esc(cov.proxy_note)}</span>`;
-    }
     covHtml = `
       <table>
         <tbody>
-          <tr><td>Log Watcher</td><td>${badge(cov.log_watcher, cov.log_paths && cov.log_paths.length ? `<span class="muted small">${esc(cov.log_paths.join(', '))}</span>` : '')}</td></tr>
           <tr><td>PHP Runtime Sensor</td><td>${badge(cov.php_sensor, cov.php_pools && cov.php_pools.length ? `<span class="muted small">${esc(cov.php_pools.join(', '))}</span>` : '')}</td></tr>
+          <tr><td>Log Watcher</td><td>${badge(cov.log_watcher, cov.log_paths && cov.log_paths.length ? `<span class="muted small">${esc(cov.log_paths.join(', '))}</span>` : '')}</td></tr>
           <tr><td>File Scanner</td><td>${badge(cov.file_scanner, en.webroots && en.webroots.length ? `<span class="muted small">${esc(en.webroots.join(', '))}</span>` : '')}</td></tr>
-          <tr><td>Inline Proxy WAF</td><td>${badge(cov.inline_proxy, proxyExtraHtml)}</td></tr>
         </tbody>
       </table>
     `;
@@ -952,44 +943,22 @@ window.openAgentDetail = async (id) => {
       ${covHtml}
     </div>
     <div class="installer-box">
-      <div class="installer-title">Mode &amp; Path Configuration</div>
+      <div class="installer-title">Zero-Config Auto &amp; Path Configuration</div>
       <div class="grid-2-tight">
         <div class="field-group">
           <label>Protection Mode</label>
-          <select id="edit-ag-mode">
-            <option value="auto" ${a.mode === 'auto' ? 'selected' : ''}>Zero-Config Auto (PHP Sensor + Log + Scanner)</option>
-            <option value="monitor" ${a.mode === 'monitor' ? 'selected' : ''}>Monitor Only (Detect without Blocking)</option>
-            <option value="proxy" ${a.mode === 'proxy' ? 'selected' : ''}>Inline Reverse Proxy</option>
-          </select>
+          <div style="display:flex;align-items:center;gap:8px;padding:9px 12px;border:1px solid var(--border-soft);border-radius:10px;background:rgba(16,185,129,.08)">
+            <span class="pill pill-active">ZERO-CONFIG AUTO</span>
+            <span class="small muted">PHP Sensor + Log + Scanner</span>
+          </div>
         </div>
         <div class="field-group">
           <label>Webroot / API Paths</label>
           <input id="edit-ag-paths" value="${esc((a.watch_paths || []).join(', '))}" />
         </div>
       </div>
-      <div id="edit-ag-proxy-fields" class="${a.mode === 'proxy' ? '' : 'hidden'}">
-        <div class="grid-2-tight">
-          <div class="field-group">
-            <label>WAF Listen Port (blank = auto)</label>
-            <input id="edit-ag-listen" value="${esc(!a.listen_addr || a.listen_addr === 'auto' ? '' : a.listen_addr)}" placeholder="auto (auto-pick free port)" />
-          </div>
-          <div class="field-group">
-            <label>Upstream App URL</label>
-            <input id="edit-ag-upstream" value="${esc(a.upstream_url || '')}" placeholder="e.g. http://127.0.0.1:8080" />
-          </div>
-        </div>
-        ${(() => {
-          const ownPort = ((en && en.coverage && en.coverage.proxy_listen) || '').replace(/^:/, '');
-          const ports = ((en && en.open_ports) || [])
-            .map((p) => String(p.port || ''))
-            .filter((p) => p && p !== ownPort)
-            .slice(0, 8);
-          if (!ports.length) return '';
-          return `<div class="btn-row" style="margin-top:6px;flex-wrap:wrap"><span class="muted small">Detected local ports:</span>${ports.map((p) => `<button type="button" class="btn btn-ghost small" style="padding:2px 8px;font-size:11px" onclick="$('edit-ag-upstream').value='http://127.0.0.1:${esc(p)}'">Use :${esc(p)}</button>`).join('')}</div>`;
-        })()}
-      </div>
       <div class="btn-row">
-        <button class="btn btn-primary small" data-tip="Apply mode and path changes to agent" onclick="saveAgentConfig('${esc(a.id)}')">${ICONS.check}<span>Save Changes</span></button>
+        <button class="btn btn-primary small" data-tip="Apply path changes to agent" onclick="saveAgentConfig('${esc(a.id)}')">${ICONS.check}<span>Save Changes</span></button>
       </div>
     </div>
     <div class="installer-box">
@@ -1010,35 +979,18 @@ window.openAgentDetail = async (id) => {
       ${enumHtml}
     </div>
   `;
-  $('edit-ag-mode').onchange = () => {
-    $('edit-ag-proxy-fields').classList.toggle('hidden', $('edit-ag-mode').value !== 'proxy');
-  };
   $('modal-detail').classList.remove('hidden');
 };
 
-function normalizeListenPort(raw) {
-  const s = (raw || '').trim();
-  if (!s || s.toLowerCase() === 'auto') return 'auto';
-  if (/^\d+$/.test(s)) return ':' + s;
-  return s;
-}
-
 window.saveAgentConfig = async (id) => {
   try {
-    const mode = $('edit-ag-mode').value;
-    const listen = normalizeListenPort($('edit-ag-listen').value);
-    const upstream = $('edit-ag-upstream').value.trim();
-    if (mode === 'proxy' && !upstream) {
-      toast('Missing Upstream URL', 'Enter the Upstream App URL (e.g. http://127.0.0.1:8080).', 'medium');
-      return;
-    }
     const paths = $('edit-ag-paths').value.split(',').map((s) => s.trim()).filter(Boolean);
     await api(`/api/agents/${id}`, {
       method: 'PUT',
       body: JSON.stringify({
-        mode,
-        listen_addr: mode === 'proxy' ? listen : '',
-        upstream_url: mode === 'proxy' ? upstream : '',
+        mode: 'auto',
+        listen_addr: '',
+        upstream_url: '',
         watch_paths: paths,
       }),
     });
@@ -1053,33 +1005,19 @@ window.saveAgentConfig = async (id) => {
 $('btn-close-detail').onclick = () => $('modal-detail').classList.add('hidden');
 
 // Add Agent Modal
-$('ag-mode').onchange = () => {
-  $('ag-proxy-fields').classList.toggle('hidden', $('ag-mode').value !== 'proxy');
-};
 $('btn-open-add-agent').onclick = () => {
   $('ag-name').value = '';
-  $('ag-mode').value = 'auto';
-  $('ag-listen').value = '';
-  $('ag-upstream').value = '';
   $('ag-paths').value = '';
   $('agent-create-form').classList.remove('hidden');
   $('agent-install-result').classList.add('hidden');
-  $('ag-proxy-fields').classList.add('hidden');
   $('modal-agent').classList.remove('hidden');
 };
 $('btn-close-agent-modal').onclick = () => $('modal-agent').classList.add('hidden');
 
 $('btn-submit-agent').onclick = async () => {
   const name = $('ag-name').value.trim();
-  const mode = $('ag-mode').value;
-  const listen = normalizeListenPort($('ag-listen').value);
-  const upstream = $('ag-upstream').value.trim();
   if (!name) {
     toast('Missing Name', 'Application / Domain Name is required.', 'medium');
-    return;
-  }
-  if (mode === 'proxy' && !upstream) {
-    toast('Missing Upstream URL', 'Enter the Upstream App URL (e.g. http://127.0.0.1:8080).', 'medium');
     return;
   }
   const paths = $('ag-paths').value.split(',').map((s) => s.trim()).filter(Boolean);
@@ -1087,9 +1025,9 @@ $('btn-submit-agent').onclick = async () => {
     method: 'POST',
     body: JSON.stringify({
       name,
-      mode,
-      listen_addr: mode === 'proxy' ? listen : '',
-      upstream_url: mode === 'proxy' ? upstream : '',
+      mode: 'auto',
+      listen_addr: '',
+      upstream_url: '',
       watch_paths: paths,
     }),
   });

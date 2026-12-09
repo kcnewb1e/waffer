@@ -105,7 +105,7 @@ func TestWAFSelfHardeningEndToEnd(t *testing.T) {
 	var err error
 	pw, err = NewProxyWAF(
 		"agt_1",
-		"proxy",
+		"auto",
 		upstream.URL,
 		engine,
 		func(ev shared.TrafficEvent) {
@@ -580,40 +580,6 @@ func TestBehavioralAgenticReconAndUARotation(t *testing.T) {
 	}
 }
 
-func TestBindProxyListenerAutoAndCollisionFallback(t *testing.T) {
-	occupied, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("failed to open occupied listener: %v", err)
-	}
-	defer occupied.Close()
-
-	_, occupiedPort, err := net.SplitHostPort(occupied.Addr().String())
-	if err != nil {
-		t.Fatalf("SplitHostPort error: %v", err)
-	}
-
-	ln, bound, note := bindProxyListener("127.0.0.1:" + occupiedPort)
-	if ln == nil {
-		t.Fatalf("expected fallback listener when port busy, note=%s", note)
-	}
-	_ = ln.Close()
-	if bound == ":"+occupiedPort {
-		t.Fatalf("expected fallback port different from occupied :%s", occupiedPort)
-	}
-	if !strings.Contains(note, "already in use") {
-		t.Fatalf("expected collision note, got %q", note)
-	}
-
-	autoLn, autoBound, autoNote := bindProxyListener("auto")
-	if autoLn == nil {
-		t.Fatalf("expected auto listener, note=%s", autoNote)
-	}
-	_ = autoLn.Close()
-	if !strings.HasPrefix(autoBound, ":") {
-		t.Fatalf("expected :port from auto bind, got %q", autoBound)
-	}
-}
-
 func TestSensorServerFallbackWhenDefaultPortBusy(t *testing.T) {
 	busy, err := net.Listen("tcp", "127.0.0.1:19876")
 	if err == nil {
@@ -653,7 +619,7 @@ func TestFormURLEncodedStoredXSSBlockedInProxyAndSensor(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	pw, err := NewProxyWAF("agt_wp", "proxy", upstream.URL, eng, nil, nil, nil)
+	pw, err := NewProxyWAF("agt_wp", "auto", upstream.URL, eng, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -775,7 +741,7 @@ func TestFrameworkAgnosticJSONEscapesAndLaravelSubdirPHP(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	pw, err := NewProxyWAF("agt_api", "proxy", upstream.URL, eng, nil, nil, nil)
+	pw, err := NewProxyWAF("agt_api", "auto", upstream.URL, eng, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

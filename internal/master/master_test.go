@@ -43,7 +43,7 @@ func TestMasterAgentLifecycleInstallersAndSelfHardening(t *testing.T) {
 	cookies := loginRes.Cookies()
 	_ = loginRes.Body.Close()
 
-	// 2. Create unique Agent
+	// 2. Create unique Agent (verify legacy mode payload is normalized to trademark Zero-Config Auto)
 	reqCreate, _ := http.NewRequest("POST", ts.URL+"/api/agents", strings.NewReader(`{"name":"web-prod","mode":"proxy","listen_addr":":8080","upstream_url":"http://127.0.0.1:80","watch_paths":["/var/www/html"]}`))
 	reqCreate.Header.Set("Content-Type", "application/json")
 	for _, c := range cookies {
@@ -59,6 +59,10 @@ func TestMasterAgentLifecycleInstallersAndSelfHardening(t *testing.T) {
 	}
 	_ = json.NewDecoder(resCreate.Body).Decode(&created)
 	_ = resCreate.Body.Close()
+
+	if created.Agent.Mode != "auto" || created.Agent.ListenAddr != "" || created.Agent.UpstreamURL != "" {
+		t.Fatalf("expected unified auto mode with empty proxy fields, got mode=%q listen=%q upstream=%q", created.Agent.Mode, created.Agent.ListenAddr, created.Agent.UpstreamURL)
+	}
 
 	if !strings.Contains(created.Installers["linux_cmd"], "https://waf.example.com/install/") {
 		t.Fatalf("unexpected linux installer cmd: %v", created.Installers["linux_cmd"])

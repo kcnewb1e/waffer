@@ -7,7 +7,7 @@ type AgentConfig struct {
 	AgentID           string   `json:"agent_id"`
 	AgentToken        string   `json:"agent_token"`
 	MasterURL         string   `json:"master_url"`
-	Mode              string   `json:"mode"` // "auto", "proxy", "monitor"
+	Mode              string   `json:"mode"` // Unified protection mode: "auto" (Zero-Config Auto)
 	ListenAddr        string   `json:"listen_addr"`
 	UpstreamURL       string   `json:"upstream_url"`
 	WatchPaths        []string `json:"watch_paths"`

@@ -58,9 +58,9 @@ CREATE TABLE IF NOT EXISTS agents (
 	arch TEXT DEFAULT '',
 	hostname TEXT DEFAULT '',
 	ip_address TEXT DEFAULT '',
-	mode TEXT NOT NULL DEFAULT 'proxy',
-	listen_addr TEXT NOT NULL DEFAULT ':8080',
-	upstream_url TEXT NOT NULL DEFAULT 'http://127.0.0.1:80',
+	mode TEXT NOT NULL DEFAULT 'auto',
+	listen_addr TEXT NOT NULL DEFAULT '',
+	upstream_url TEXT NOT NULL DEFAULT '',
 	watch_paths TEXT NOT NULL DEFAULT '[]',
 	status TEXT NOT NULL DEFAULT 'pending',
 	version TEXT DEFAULT '',
@@ -213,6 +213,8 @@ CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(created_at DESC);
 	for _, q := range alters {
 		_, _ = s.db.Exec(q)
 	}
+	// Standardize all existing agents onto the unified Zero-Config Auto mode
+	_, _ = s.db.Exec(`UPDATE agents SET mode = 'auto', listen_addr = '', upstream_url = '' WHERE mode != 'auto' OR listen_addr != '' OR upstream_url != ''`)
 	return nil
 }
 
@@ -495,40 +497,13 @@ type CreatedAgentBundle struct {
 	InstallToken string             `json:"install_token"`
 }
 
-func normalizeListenAddr(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" || strings.EqualFold(s, "auto") {
-		return "auto"
-	}
-	allDigits := true
-	for _, ch := range s {
-		if ch < '0' || ch > '9' {
-			allDigits = false
-			break
-		}
-	}
-	if allDigits {
-		return ":" + s
-	}
-	return s
-}
-
 func (s *Store) CreateAgent(p CreateAgentParams) (*CreatedAgentBundle, error) {
 	if strings.TrimSpace(p.Name) == "" {
 		return nil, errors.New("agent name is required")
 	}
-	if p.Mode == "" {
-		p.Mode = "auto"
-	}
-	if p.Mode == "proxy" {
-		p.ListenAddr = normalizeListenAddr(p.ListenAddr)
-	} else {
-		p.ListenAddr = strings.TrimSpace(p.ListenAddr)
-	}
-	p.UpstreamURL = strings.TrimSpace(p.UpstreamURL)
-	if p.Mode == "proxy" && p.UpstreamURL == "" {
-		return nil, errors.New("upstream_url is required in proxy mode")
-	}
+	p.Mode = "auto"
+	p.ListenAddr = ""
+	p.UpstreamURL = ""
 	if len(p.WatchPaths) == 0 {
 		p.WatchPaths = []string{"/var/www"}
 	}
@@ -578,6 +553,7 @@ func (s *Store) GetAgentByInstallToken(installToken string) (agent *shared.Agent
 	if lastSeen.Valid {
 		ag.LastSeen = lastSeen.Time
 	}
+	ag.Mode = "auto"
 	return &ag, agentToken, nil
 }
 
@@ -607,6 +583,7 @@ func scanAgentRow(row interface{ Scan(...any) error }) (*shared.AgentRecord, err
 			ag.Status = "offline"
 		}
 	}
+	ag.Mode = "auto"
 	return &ag, nil
 }
 
@@ -632,15 +609,9 @@ func (s *Store) DeleteAgent(id string) error {
 }
 
 func (s *Store) UpdateAgentConfig(id, mode, listenAddr, upstreamURL string, watchPaths []string) error {
-	if mode == "proxy" {
-		listenAddr = normalizeListenAddr(listenAddr)
-	} else {
-		listenAddr = strings.TrimSpace(listenAddr)
-	}
-	upstreamURL = strings.TrimSpace(upstreamURL)
-	if mode == "proxy" && upstreamURL == "" {
-		return errors.New("upstream_url is required in proxy mode")
-	}
+	mode = "auto"
+	listenAddr = ""
+	upstreamURL = ""
 	wpJSON, _ := json.Marshal(watchPaths)
 	_, err := s.db.Exec(`UPDATE agents SET mode=?, listen_addr=?, upstream_url=?, watch_paths=? WHERE id=?`,
 		mode, listenAddr, upstreamURL, string(wpJSON), id)

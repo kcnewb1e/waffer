@@ -849,7 +849,7 @@ func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	s.store.RecordAudit("admin", "UPDATE_AGENT", id, fmt.Sprintf("mode=%s", body.Mode))
+	s.store.RecordAudit("admin", "UPDATE_AGENT", id, fmt.Sprintf("mode=auto paths=%d", len(body.WatchPaths)))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
