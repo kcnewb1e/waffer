@@ -222,8 +222,8 @@ func (s *Store) seedBuiltinRules() error {
 		{
 			ID: "rule_builtin_sqli", AgentID: "*", Name: "SQL Injection Core",
 			Category: "sqli", Severity: "critical", Source: "builtin", TargetField: "any",
-			Pattern: `(?i)(union(?:\s|/\*[^*]*\*/)+\s*(?:all\s+)?select\b|sleep\(\s*\d+\s*\)|pg_sleep\(\s*\d+\s*\)|benchmark\(\s*\d+\s*,|waitfor\s+delay\s+['"]?\d|dbms_pipe\.receive_message|information_schema\.(tables|columns|schemata)|(?:extractvalue|updatexml|load_file)\s*\(|into\s+(?:out|dump)file\b|xp_cmdshell|@@version\b|\bhaving\s+1\s*=\s*1\b|['"]\s*(?:\)|/\*[^*]*\*/)?\s*(?:or|and)\s+(?:['"\w]+\s*=\s*['"\w]+|true\b|not\s+false\b|sleep\()|\b(?:or|and)\s+\d{1,5}\s*=\s*\d{1,5}\s*(?:--|\+|#|/\*|$)|^['"]\s*(?:--|#)$|['"];\s*(?:drop|select|insert|update|delete|exec)\b)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects union, time/error-based, stacked, and auth-bypass SQLi patterns", CreatedAt: now,
+			Pattern: `(?i)(union(?:\s|/\*[^*]*\*/)+\s*(?:all\s+)?select\b|sleep\(\s*\d+\s*\)|pg_sleep\(\s*\d+\s*\)|benchmark\(\s*\d+\s*,|waitfor\s+delay\s+['"]?\d|dbms_pipe\.receive_message|information_schema\.(tables|columns|schemata)|(?:extractvalue|updatexml|load_file)\s*\(|into\s+(?:out|dump)file\b|xp_cmdshell|@@version\b|\bhaving\s+1\s*=\s*1\b|['"]\s*(?:\)|/\*[^*]*\*/)*\s*(?:or|and)(?:\s+|/\*[^*]*\*/)+(?:\(*\s*['"\w]+\s*=\s*['"\w]+|\(*\s*true\b|\(*\s*not\s+false\b|sleep\()|\b(?:or|and)(?:\s+|/\*[^*]*\*/)+\(*\s*\d{1,5}\s*=\s*\d{1,5}\s*(?:--|\+|#|/\*|$)|^['"]\s*(?:--|#)$|['"];\s*(?:drop|select|insert|update|delete|exec)\b)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Detects union, time/error-based, stacked, inline-comment, and auth-bypass SQLi patterns", CreatedAt: now,
 		},
 		{
 			ID: "rule_builtin_xss", AgentID: "*", Name: "XSS Script, Event & URI Injection",
@@ -306,8 +306,8 @@ func (s *Store) seedBuiltinRules() error {
 		{
 			ID: "rule_builtin_judol_spam", AgentID: "*", Name: "Online Gambling (Judol / Judi Bola) Spam Injection",
 			Category: "judol", Severity: "medium", Source: "builtin", TargetField: "any",
-			Pattern: `(?i)(\b(?:judi\s*bola|taruhan\s*bola|mix\s*parlay|sbobet\w*|ibcbet\w*|nova88|cmd368|judol|slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(?:slot|hari\s*ini)|scatter\s*hitam|anti\s*rungkad|auto\s*jp|bonus\s*rollingan|bocoran\s*pola\s*(?:gacor|slot)|server\s*thailand|modal\s*receh\s*cuan|freebet|min\s*wd|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan|bandar\s*(?:togel|bola)|situs\s*judi|agen\s*(?:bola|sbobet|slot|togel)|link\s*alternatif\s*(?:slot|togel|sbobet|judi)|bocoran\s*(?:slot|rtp|togel)|togel\s*(?:hk|sgp|sdy|hongkong|singapore|sidney|online))\b)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks Indonesian gambling (judol, judi bola, slot gacor, togel, sbobet, anti rungkad, scatter hitam) spam injections", CreatedAt: now,
+			Pattern: `(?i)(\b(?:judi\s*bola|taruhan\s*bola|mix\s*parlay|sbobet\w*|ibcbet\w*|nova88|cmd368|judol|gacor\d*|maxwin\d*|slot\d{2,4}|rungkad|freebet|bonus\s+new\s+member|slot\s*gacor|slot\s*online|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(?:slot|hari\s*ini)|scatter\s*hitam|anti\s*rungkad|auto\s*jp|bonus\s*rollingan|bocoran\s*pola\s*(?:gacor|slot)|server\s*thailand|modal\s*receh\s*cuan|min\s*wd|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan|bandar\s*(?:togel|bola)|situs\s*judi|agen\s*(?:bola|sbobet|slot|togel)|link\s*alternatif\s*(?:slot|togel|sbobet|judi|resmi)|bocoran\s*(?:slot|rtp|togel)|togel\s*(?:hk|sgp|sdy|hongkong|singapore|sidney|online))\b)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks Indonesian gambling (judol, judi bola, slot88/gacor, maxwin, togel, sbobet, anti rungkad, scatter hitam) spam injections", CreatedAt: now,
 		},
 	}
 

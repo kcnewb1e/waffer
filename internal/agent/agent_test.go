@@ -850,6 +850,21 @@ func TestJudolNormalizerAndHybridClassifier(t *testing.T) {
 		t.Fatal("expected Unicode homoglyph + leetspeak obfuscated judol comment to be blocked")
 	}
 
+	// 1b. Pentest G-03 leetspeak & G-04 spaced-letter obfuscation
+	for _, obf := range []string{
+		"comment=G4C0R77 b0nus new m3mb3r 150% k1ik b10",
+		"comment=G A C O R 7 7  b o n u s  n e w  m e m b e r  k l i k  b i o",
+	} {
+		if blocked, rule := ins.InspectPre(RecentRequest{
+			SourceIP:   "203.0.113.12",
+			Method:     "POST",
+			Path:       "/wp-comments-post.php",
+			BodySample: obf,
+		}, false); !blocked || rule.Category != "judol" {
+			t.Fatalf("expected obfuscated judol %q to be blocked, got blocked=%v rule=%+v", obf, blocked, rule)
+		}
+	}
+
 	// 2. Sneaky conversational dataset-style brand spam without explicit 'slot'/'judi' keywords
 	sneakyPayloads := []string{
 		"comment=berani coba procuan178 jawabannya modal tipis tapi bisa dapat hasil manis",

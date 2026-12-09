@@ -156,6 +156,35 @@ func (e *RuleEngine) Match(reqPath, rawQuery, body, headersStr, userAgent, sourc
 	return r, ok
 }
 
+var rxSQLInlineComment = regexp.MustCompile(`/\*[\s\S]*?\*/`)
+
+func normalizeFullwidthAndZeroWidth(s string) string {
+	hasNonASCII := false
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			hasNonASCII = true
+			break
+		}
+	}
+	if !hasNonASCII {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case '\u200B', '\u200C', '\u200D', '\u200E', '\u200F', '\u202A', '\u202B', '\u202C', '\u202D', '\u202E', '\u2060', '\uFEFF', '\u00AD':
+			continue
+		}
+		if r >= 0xFF01 && r <= 0xFF5E {
+			b.WriteByte(byte(r - 0xFEE0))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 func (e *RuleEngine) MatchDetailed(reqPath, rawQuery, body, headersStr, userAgent, sourceIP string) (shared.WAFRule, string, string, bool) {
 	e.mu.RLock()
 	rules := e.rules
@@ -192,6 +221,17 @@ func (e *RuleEngine) MatchDetailed(reqPath, rawQuery, body, headersStr, userAgen
 		if cr.Regex != nil {
 			if m := cr.Regex.FindString(hay); m != "" {
 				return r, field, trunc(m, 120), true
+			}
+			if normFW := normalizeFullwidthAndZeroWidth(hay); normFW != hay {
+				if m := cr.Regex.FindString(normFW); m != "" {
+					return r, field, trunc(m, 120), true
+				}
+			}
+			if r.Category == "sqli" && strings.Contains(hay, "/*") {
+				collapsedSQL := rxSQLInlineComment.ReplaceAllString(hay, " ")
+				if m := cr.Regex.FindString(collapsedSQL); m != "" {
+					return r, field, trunc(m, 120), true
+				}
 			}
 			if r.Category == "judol" {
 				if normHay := NormalizeJudolText(hay); normHay != "" {
@@ -331,13 +371,13 @@ func (p *ProxyWAF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		InspectBody:   trunc(bodyStr, 65536),
 	}
 
-	if blocked, matchedRule := p.inspector.InspectPre(rr, false); blocked {
+	if blocked, _ := p.inspector.InspectPre(rr, false); blocked {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"blocked_by": "Waffer Agentic WAF",
-			"rule":       matchedRule.Name,
-			"category":   matchedRule.Category,
+			"blocked": true,
+			"status":  http.StatusForbidden,
+			"message": "Request blocked by security policy.",
 		})
 		return
 	}

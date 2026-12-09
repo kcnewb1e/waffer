@@ -604,9 +604,9 @@ define('WAFFER_SENSOR_ACTIVE', true);
                     header('Content-Type: application/json');
                 }
                 echo json_encode([
-                    'blocked_by' => 'Waffer Agentic WAF',
-                    'rule'       => $res['rule_name'] ?? 'WAF Rule',
-                    'category'   => $res['category'] ?? 'attack',
+                    'blocked' => true,
+                    'status'  => 403,
+                    'message' => 'Request blocked by security policy.',
                 ]);
                 exit;
             }

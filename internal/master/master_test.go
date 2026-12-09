@@ -501,7 +501,10 @@ func TestBuiltinPayloadsAllTheThingsRules(t *testing.T) {
 		{"SQLi union comment", "/items", "id=1 UNION/**/ALL SELECT 1,2", "", "", "Mozilla/5.0", "sqli"},
 		{"SQLi pg_sleep", "/items", "id=1;SELECT pg_sleep(5)--", "", "", "Mozilla/5.0", "sqli"},
 		{"SQLi auth bypass", "/login", "", "user=' OR '1'='1' --&pass=x", "", "Mozilla/5.0", "sqli"},
+		{"SQLi inline comment bypass", "/search", "s=1'/**/OR/**/'1'='1", "", "", "Mozilla/5.0", "sqli"},
+		{"SQLi paren bypass", "/search", "s=1' OR ('1'='1", "", "", "Mozilla/5.0", "sqli"},
 		{"XSS svg slash", "/search", "q=<sVg/oNloAd=alert(1)//>", "", "", "Mozilla/5.0", "xss"},
+		{"XSS fullwidth bypass", "/search", "s=＜script＞alert(1)＜/script＞", "", "", "Mozilla/5.0", "xss"},
 		{"XSS marquee", "/search", "q=<marquee onstart=confirm(1)>", "", "", "Mozilla/5.0", "xss"},
 		{"XSS data uri", "/go", "next=data:text/html,<script>alert(1)</script>", "", "", "Mozilla/5.0", "xss"},
 		{"LFI encoded", "/dl", "file=/%2e%2e/%2e%2e/etc/passwd", "", "", "Mozilla/5.0", "lfi"},
@@ -540,6 +543,9 @@ func TestBuiltinPayloadsAllTheThingsRules(t *testing.T) {
 		{"Judol Judi Bola Comment", "/wp-comments-post.php", "", "author=spammer&comment=Daftar agen judi bola sbobet mix parlay resmi", "", "Mozilla/5.0", "judol"},
 		{"Judol Slot Gacor Comment", "/wp-comments-post.php", "", "author=spammer&comment=Main slot gacor hari ini maxwin slot link alternatif sbobet", "", "Mozilla/5.0", "judol"},
 		{"Judol Anti Rungkad CTA", "/wp-comments-post.php", "", "comment=Bonus rollingan anti rungkad auto jp di server thailand", "", "Mozilla/5.0", "judol"},
+		{"Judol G-01 Dataset Label 1", "/", "s=GACOR77 bonus new member 150% klik link di bio", "", "", "Mozilla/5.0", "judol"},
+		{"Judol G-02 SLOT88 Standalone", "/", "s=SLOT88", "", "", "Mozilla/5.0", "judol"},
+		{"Judol G-02 Maxwin Standalone", "/", "s=maxwin", "", "", "Mozilla/5.0", "judol"},
 	}
 	wantSeverity := map[string]string{
 		"rule_builtin_sqli":           "critical",

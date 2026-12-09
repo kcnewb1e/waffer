@@ -14,8 +14,13 @@ type JudolScoreResult struct {
 }
 
 var (
-	rxAlnumTokens = regexp.MustCompile(`[a-z0-9]+`)
-	rxBrandDigits = regexp.MustCompile(`^[a-z]{3,16}[0-9]{2,4}$`)
+	rxAlnumTokens    = regexp.MustCompile(`[a-z0-9]+`)
+	rxBrandDigits    = regexp.MustCompile(`^[a-z]{3,16}[0-9]{2,4}$`)
+	rxPrefixDigits   = regexp.MustCompile(`^([a-z0-9@$]{3,16}?)([0-9]{2,4})$`)
+	rxSpacedSingle   = regexp.MustCompile(`(?:^|\s)([a-z0-9](?:\s+[a-z0-9]){2,})(?:\s|$)`)
+	rxMultiSpaceSep  = regexp.MustCompile(`\s{2,}`)
+	rxDigitToLetter  = regexp.MustCompile(`([0-9])([a-z])`)
+	judolSubKeywords = []string{"gacor", "maxwin", "rungkad", "scatter", "rollingan", "freebet", "sbobet", "ibcbet", "judol", "togel", "parlay", "slot", "bonus", "member", "klik", "link", "bio"}
 )
 
 var benignAlnumTokens = map[string]bool{
@@ -192,6 +197,14 @@ func foldHomoglyphRune(r rune) rune {
 }
 
 func leetFoldToken(tok string) string {
+	return leetFoldWithOne(tok, 'i')
+}
+
+func leetFoldAltL(tok string) string {
+	return leetFoldWithOne(tok, 'l')
+}
+
+func leetFoldWithOne(tok string, oneChar byte) string {
 	var b strings.Builder
 	b.Grow(len(tok))
 	for i := 0; i < len(tok); i++ {
@@ -201,7 +214,7 @@ func leetFoldToken(tok string) string {
 		case '3':
 			b.WriteByte('e')
 		case '1':
-			b.WriteByte('i')
+			b.WriteByte(oneChar)
 		case '0':
 			b.WriteByte('o')
 		case '5', '$':
@@ -232,47 +245,122 @@ func foldToASCIILower(raw string) string {
 	return b.String()
 }
 
-func tokenizeWithLeet(asciiLower string) (rawTokens []string, leetTokens []string) {
-	rawTokens = rxAlnumTokens.FindAllString(asciiLower, -1)
-	if len(rawTokens) == 0 {
-		return nil, nil
-	}
-	leetTokens = make([]string, len(rawTokens))
-	for i, tok := range rawTokens {
-		lt := leetFoldToken(tok)
-		allAlpha := len(lt) >= 2
-		for j := 0; j < len(lt); j++ {
-			if lt[j] < 'a' || lt[j] > 'z' {
-				allAlpha = false
-				break
+// collapseSpacedRuns merges obfuscated single-letter spaced spam such as "G A C O R 7 7  b o n u s".
+func collapseSpacedRuns(asciiLower string) string {
+	// Collapse per multi-space group first so word boundaries marked with double spaces stay intact
+	chunks := rxMultiSpaceSep.Split(asciiLower, -1)
+	var out []string
+	for _, ch := range chunks {
+		ch = strings.TrimSpace(ch)
+		if ch == "" {
+			continue
+		}
+		fields := strings.Fields(ch)
+		if len(fields) == 0 {
+			continue
+		}
+		var i int
+		for i < len(fields) {
+			if len(fields[i]) == 1 {
+				j := i
+				for j < len(fields) && len(fields[j]) == 1 {
+					j++
+				}
+				if j-i >= 3 {
+					merged := strings.Join(fields[i:j], "")
+					merged = rxDigitToLetter.ReplaceAllString(merged, "$1 $2")
+					out = append(out, merged)
+					// Also surface embedded gambling keywords if multiple spaced words ran together
+					for _, kw := range judolSubKeywords {
+						if strings.Contains(merged, kw) && merged != kw {
+							out = append(out, kw)
+						}
+					}
+					i = j
+					continue
+				}
 			}
-		}
-		if allAlpha {
-			leetTokens[i] = lt
-		} else {
-			leetTokens[i] = tok
+			out = append(out, fields[i])
+			i++
 		}
 	}
-	return rawTokens, leetTokens
+	return strings.Join(out, " ")
 }
 
-// NormalizeJudolText strips zero-width bypasses, folds Unicode math/homoglyphs to ASCII, and appends leetspeak-normalized tokens.
+func isAllASCIIAlpha(s string) bool {
+	if len(s) < 2 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 'a' || s[i] > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+func tokenizeWithLeet(asciiLower string) (rawTokens []string, leetTokens []string, brandHits []string) {
+	collapsed := collapseSpacedRuns(asciiLower)
+	rawTokens = rxAlnumTokens.FindAllString(collapsed, -1)
+	if len(rawTokens) == 0 {
+		return nil, nil, nil
+	}
+	leetTokens = make([]string, 0, len(rawTokens)*2)
+	for _, tok := range rawTokens {
+		if m := rxPrefixDigits.FindStringSubmatch(tok); len(m) == 3 {
+			prefix := leetFoldToken(m[1])
+			normBrand := prefix + m[2]
+			if rxBrandDigits.MatchString(normBrand) && !benignAlnumTokens[normBrand] {
+				brandHits = append(brandHits, normBrand)
+			}
+			if isAllASCIIAlpha(prefix) {
+				leetTokens = append(leetTokens, prefix)
+			}
+		}
+
+		lt := leetFoldToken(tok)
+		if isAllASCIIAlpha(lt) {
+			leetTokens = append(leetTokens, lt)
+		} else {
+			leetTokens = append(leetTokens, tok)
+		}
+		if strings.ContainsRune(tok, '1') {
+			alt := leetFoldAltL(tok)
+			if isAllASCIIAlpha(alt) && alt != lt {
+				if _, isGambling := judolUnigramWeights[alt]; isGambling || alt == "klik" || alt == "link" {
+					leetTokens = append(leetTokens, alt)
+				}
+			}
+		}
+	}
+	return rawTokens, leetTokens, brandHits
+}
+
+// NormalizeJudolText strips zero-width bypasses, collapses spaced letters, folds Unicode/homoglyphs to ASCII, and appends leetspeak-normalized tokens.
 func NormalizeJudolText(raw string) string {
 	if raw == "" {
 		return ""
 	}
 	asciiLower := foldToASCIILower(raw)
-	_, leetTokens := tokenizeWithLeet(asciiLower)
-	if len(leetTokens) == 0 {
-		return asciiLower
+	collapsed := collapseSpacedRuns(asciiLower)
+	_, leetTokens, brandHits := tokenizeWithLeet(asciiLower)
+	parts := []string{asciiLower}
+	if collapsed != asciiLower {
+		parts = append(parts, collapsed)
 	}
-	return asciiLower + " " + strings.Join(leetTokens, " ")
+	if len(leetTokens) > 0 {
+		parts = append(parts, strings.Join(leetTokens, " "))
+	}
+	if len(brandHits) > 0 {
+		parts = append(parts, strings.Join(brandHits, " "))
+	}
+	return strings.Join(parts, " ")
 }
 
 // EvaluateJudolScore runs Pure-Go multi-signal classification on normalized text.
 func EvaluateJudolScore(raw string) JudolScoreResult {
 	asciiLower := foldToASCIILower(raw)
-	rawTokens, leetTokens := tokenizeWithLeet(asciiLower)
+	rawTokens, leetTokens, brandHits := tokenizeWithLeet(asciiLower)
 	if len(rawTokens) == 0 {
 		return JudolScoreResult{Verdict: "clean", Normalized: asciiLower}
 	}
@@ -289,11 +377,8 @@ func EvaluateJudolScore(raw string) JudolScoreResult {
 		signals = append(signals, name)
 	}
 
-	for _, tok := range rawTokens {
-		if rxBrandDigits.MatchString(tok) && !benignAlnumTokens[tok] {
-			addSig("brand:"+tok, 1.45)
-			break
-		}
+	if len(brandHits) > 0 {
+		addSig("brand:"+brandHits[0], 1.45)
 	}
 
 	for i := 0; i < len(leetTokens); i++ {
