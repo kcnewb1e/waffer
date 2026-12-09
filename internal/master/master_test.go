@@ -598,8 +598,8 @@ func TestBuiltinPayloadsAllTheThingsRules(t *testing.T) {
 		header string
 		ua     string
 	}{
-		{"WP search Indo", "/", "s=cara mengamankan server linux dengan nginx", "", "Host: blog.cawantua.id", "Mozilla/5.0"},
-		{"WP blog topic mentions sqlmap", "/", "s=tutorial sqlmap dan xss untuk pemula", "", "Host: blog.cawantua.id", "Mozilla/5.0"},
+		{"WP search Indo", "/", "s=cara mengamankan server linux dengan nginx", "", "Host: blog.example.com", "Mozilla/5.0"},
+		{"WP blog topic mentions sqlmap", "/", "s=tutorial sqlmap dan xss untuk pemula", "", "Host: blog.example.com", "Mozilla/5.0"},
 		{"WP comment prose", "/wp-comments-post.php", "", "comment=Artikelnya mantap, it's #1! Saya pakai `docker compose up` di localhost.", "Host: 127.0.0.1:8080", "Mozilla/5.0"},
 		{"WP login", "/wp-login.php", "", "log=admin&pwd=Strong!Password#2026&wp-submit=Log+In", "Content-Type: application/x-www-form-urlencoded", "Mozilla/5.0"},
 		{"WP ajax", "/wp-admin/admin-ajax.php", "action=heartbeat", "action=heartbeat&_nonce=a1b2c3d4", "", "Mozilla/5.0"},

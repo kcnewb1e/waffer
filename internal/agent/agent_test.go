@@ -336,12 +336,12 @@ func TestInspectorReflectedXSSSelfHardeningAndLogWatcher(t *testing.T) {
 }
 
 func TestOpenBasedirSelectsSafeSensorPath(t *testing.T) {
-	lists := [][]string{{"/var/www/cawantua.net/public", "/tmp"}}
+	lists := [][]string{{"/var/www/example.com/public", "/tmp"}}
 	if isPathAllowedByAllBasedirs("/usr/local/share/waffer/waffer-sensor.php", lists) {
 		t.Fatal("expected /usr/local/share/waffer to be rejected by open_basedir")
 	}
-	chosen := chooseSensorScriptPath("/var/www/cawantua.net/public", lists)
-	if !strings.HasPrefix(chosen, "/var/www/cawantua.net/public") && !strings.HasPrefix(chosen, "/usr/share/php") {
+	chosen := chooseSensorScriptPath("/var/www/example.com/public", lists)
+	if !strings.HasPrefix(chosen, "/var/www/example.com/public") && !strings.HasPrefix(chosen, "/usr/share/php") {
 		t.Fatalf("expected sensor path inside allowed open_basedir, got %s", chosen)
 	}
 }

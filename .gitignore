@@ -18,3 +18,7 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# Python artifacts
+__pycache__/
+*.pyc
