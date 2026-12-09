@@ -331,9 +331,61 @@ $('overview-agent-filter').onchange = (e) => {
   loadOverview();
 };
 
+function formatOverviewWindow(granularity, series) {
+  const fmtDate = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const now = new Date();
+  if (granularity === 'hour') {
+    const start = new Date(now.getTime() - 24 * 3600 * 1000);
+    return `${start.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })} - ${now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false })} (24H)`;
+  }
+  if (granularity === 'month') {
+    const start = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+    return `${start.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })} - ${now.toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`;
+  }
+  if (granularity === 'year') {
+    return `${now.getFullYear() - 4} - ${now.getFullYear()} (5Y)`;
+  }
+  const start = new Date(now.getTime() - 29 * 86400 * 1000);
+  return `${fmtDate(start)} - ${fmtDate(now)}`;
+}
+
+function renderKpiSparkline(series) {
+  const el = $('kpi-fleet-spark');
+  if (!el) return;
+  const pts = (series || []).slice(-14).map((s) => (s.blocked || 0) + (s.findings || 0) + (s.hardened || 0));
+  if (!pts.length) {
+    el.innerHTML = '';
+    return;
+  }
+  const max = Math.max(1, ...pts);
+  const w = 68, h = 24, pad = 2;
+  const coords = pts.map((v, i) => {
+    const x = pts.length === 1 ? w / 2 : pad + (i / (pts.length - 1)) * (w - pad * 2);
+    const y = h - pad - (v / max) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const area = `${pad},${h - pad} ${coords.join(' ')} ${w - pad},${h - pad}`;
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}"><polygon points="${area}" fill="rgba(56, 189, 248, 0.16)" /><polyline points="${coords.join(' ')}" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>`;
+}
+
+function calcHalfDelta(series, field) {
+  if (!series || series.length < 4) return null;
+  const mid = Math.floor(series.length / 2);
+  let prev = 0, curr = 0;
+  for (let i = 0; i < mid; i++) prev += series[i][field] || 0;
+  for (let i = mid; i < series.length; i++) curr += series[i][field] || 0;
+  if (prev === 0 && curr === 0) return null;
+  if (prev === 0) return `+${curr} new`;
+  const pct = Math.round(((curr - prev) / prev) * 100);
+  return pct >= 0 ? `+${pct}%` : `${pct}%`;
+}
+
 async function loadOverview() {
   const data = await api(`/api/analytics?granularity=${encodeURIComponent(state.granularity)}&agent_id=${encodeURIComponent(state.agentFilter)}`);
   const k = data.kpi;
+  const series = data.time_series || [];
+  const cats = data.by_category || [];
+
   $('kpi-agents').textContent = k.total_agents;
   $('kpi-agents-sub').textContent = `${k.online_agents} online, ${k.offline_agents} offline`;
   $('kpi-findings').textContent = k.open_findings;
@@ -341,9 +393,44 @@ async function loadOverview() {
   $('kpi-hardened').textContent = k.hardening_rules;
   $('kpi-incidents-sub').textContent = `${k.total_incidents} bypass incidents patched`;
 
-  renderTimeSeriesChart(data.time_series || []);
-  renderCategories(data.by_category || []);
+  const dateText = $('overview-date-text');
+  if (dateText) dateText.textContent = formatOverviewWindow(state.granularity, series);
+
+  const subMap = {
+    hour: 'Attack activity and defense actions over time (hourly).',
+    day: 'Attack activity and defense actions over time (daily).',
+    month: 'Attack activity and defense actions over time (monthly).',
+    year: 'Attack activity and defense actions over time (yearly).',
+  };
+  const tlSub = $('timeline-sub');
+  if (tlSub) tlSub.textContent = subMap[state.granularity] || subMap.day;
+
+  const blkBadge = $('kpi-blocked-badge');
+  const blkDelta = calcHalfDelta(series, 'blocked');
+  if (blkBadge) {
+    if (blkDelta) {
+      blkBadge.textContent = blkDelta;
+      blkBadge.classList.remove('hidden');
+    } else {
+      blkBadge.classList.add('hidden');
+    }
+  }
+
+  const hardBadge = $('kpi-hardened-badge');
+  if (hardBadge) {
+    if (k.hardening_rules > 0) {
+      hardBadge.textContent = 'Auto-Immune';
+      hardBadge.classList.remove('hidden');
+    } else {
+      hardBadge.classList.add('hidden');
+    }
+  }
+
+  renderKpiSparkline(series);
+  renderTimeSeriesChart(series);
+  renderCategories(cats);
   renderOverviewAgents(data.by_agent || []);
+  renderKeyInsights(k, cats, blkDelta);
 }
 
 function renderTimeSeriesChart(series) {
@@ -352,45 +439,71 @@ function renderTimeSeriesChart(series) {
     box.innerHTML = '<div class="muted small">No telemetry recorded in this window.</div>';
     return;
   }
-  const w = 680, h = 210, padL = 34, padB = 28, padT = 12, padR = 10;
+  const w = 700, h = 225, padL = 38, padB = 30, padT = 14, padR = 14;
   const maxVal = Math.max(4, ...series.map((s) => Math.max(s.blocked, s.findings, s.hardened)));
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
-  const step = plotW / series.length;
-  const barW = Math.max(2, Math.min(12, step * 0.26));
-
-  let bars = '';
-  let labels = '';
-  const labelEvery = series.length > 14 ? Math.ceil(series.length / 8) : 1;
-
-  series.forEach((pt, idx) => {
-    const cx = padL + idx * step + step / 2;
-    const hB = (pt.blocked / maxVal) * plotH;
-    const hF = (pt.findings / maxVal) * plotH;
-    const hH = (pt.hardened / maxVal) * plotH;
-    const title = `${pt.bucket}\nBlocked: ${pt.blocked} | Findings: ${pt.findings} | Hardened: ${pt.hardened}`;
-
-    bars += `<g><title>${esc(title)}</title>`;
-    bars += `<rect x="${cx - barW * 1.5}" y="${padT + plotH - hB}" width="${barW}" height="${hB}" rx="2" fill="#f59e0b" />`;
-    bars += `<rect x="${cx - barW * 0.4}" y="${padT + plotH - hF}" width="${barW}" height="${hF}" rx="2" fill="#ef4444" />`;
-    bars += `<rect x="${cx + barW * 0.7}" y="${padT + plotH - hH}" width="${barW}" height="${hH}" rx="2" fill="#10b981" />`;
-    bars += `</g>`;
-
-    if (idx % labelEvery === 0 || idx === series.length - 1) {
-      const shortLbl = pt.bucket.length > 10 ? pt.bucket.slice(11) : pt.bucket.slice(5);
-      labels += `<text x="${cx}" y="${h - 8}" text-anchor="middle" fill="#8494ad" font-size="10">${esc(shortLbl || pt.bucket)}</text>`;
-    }
-  });
+  const xFor = (i) => series.length === 1 ? padL + plotW / 2 : padL + (i / (series.length - 1)) * plotW;
+  const yFor = (v) => padT + plotH - (v / maxVal) * plotH;
 
   let grid = '';
   for (let i = 0; i <= 4; i++) {
     const y = padT + (plotH / 4) * i;
     const val = Math.round(maxVal * (1 - i / 4));
-    grid += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="3 3" />`;
-    grid += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" fill="#8494ad" font-size="10">${val}</text>`;
+    grid += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="rgba(148,163,184,0.11)" stroke-dasharray="3 4" />`;
+    grid += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#8494ad" font-size="10.5">${val}</text>`;
   }
 
-  box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto">${grid}${bars}${labels}</svg>`;
+  const buildSeriesSVG = (field, strokeColor, gradId, drawArea) => {
+    const pts = series.map((s, i) => ({ x: xFor(i), y: yFor(s[field] || 0), v: s[field] || 0 }));
+    const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+    let out = '';
+    if (drawArea && pts.length > 1) {
+      const areaPath = `${linePath} L${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${pts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+      out += `<path d="${areaPath}" fill="url(#${gradId})" />`;
+    }
+    out += `<path d="${linePath}" fill="none" stroke="${strokeColor}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />`;
+    pts.forEach((p) => {
+      if (p.v > 0 || series.length <= 16) {
+        out += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${p.v > 0 ? 3.5 : 2.3}" fill="${strokeColor}" stroke="#0d1322" stroke-width="1.3" />`;
+      }
+    });
+    return out;
+  };
+
+  let labels = '';
+  let hitboxes = '';
+  const labelEvery = series.length > 14 ? Math.ceil(series.length / 7) : 1;
+  const colW = Math.max(12, plotW / Math.max(1, series.length));
+
+  series.forEach((pt, idx) => {
+    const cx = xFor(idx);
+    if (idx % labelEvery === 0 || idx === series.length - 1) {
+      const shortLbl = pt.bucket.length > 10 ? pt.bucket.slice(11) : pt.bucket.slice(5);
+      labels += `<text x="${cx.toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="#8494ad" font-size="10.5">${esc(shortLbl || pt.bucket)}</text>`;
+    }
+    const title = `${pt.bucket}\nBlocked: ${pt.blocked} | Findings: ${pt.findings} | Hardened: ${pt.hardened}`;
+    hitboxes += `<rect x="${(cx - colW / 2).toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${plotH}" fill="transparent"><title>${esc(title)}</title></rect>`;
+  });
+
+  const defs = `
+    <defs>
+      <linearGradient id="grad-blocked" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.34" />
+        <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.0" />
+      </linearGradient>
+      <linearGradient id="grad-hardened" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#10b981" stop-opacity="0.22" />
+        <stop offset="100%" stop-color="#10b981" stop-opacity="0.0" />
+      </linearGradient>
+    </defs>
+  `;
+
+  const svgFindings = buildSeriesSVG('findings', '#ef4444', '', false);
+  const svgHardened = buildSeriesSVG('hardened', '#10b981', 'grad-hardened', true);
+  const svgBlocked = buildSeriesSVG('blocked', '#f59e0b', 'grad-blocked', true);
+
+  box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto">${defs}${grid}${svgFindings}${svgHardened}${svgBlocked}${labels}${hitboxes}</svg>`;
 }
 
 function renderCategories(cats) {
@@ -399,38 +512,169 @@ function renderCategories(cats) {
     box.innerHTML = '<div class="muted small">No threat vectors recorded yet.</div>';
     return;
   }
-  const maxC = Math.max(1, ...cats.map((c) => c.count));
-  const colors = {
-    webshell: '#ef4444', judol: '#ec4899', malware: '#f97316', obfuscation: '#f59e0b',
-    rce: '#ef4444', sqli: '#f59e0b', xss: '#eab308', lfi: '#8b5cf6', self_hardened: '#10b981',
+  const palette = {
+    scanner: '#2563eb', rce: '#ef4444', sqli: '#f59e0b', xss: '#fb923c',
+    lfi: '#8b5cf6', ssti: '#ec4899', ssrf: '#06b6d4', xxe: '#f43f5e',
+    webshell: '#ef4444', webshell_probe: '#ef4444', judol: '#ec4899',
+    malware: '#f97316', obfuscation: '#eab308', self_hardened: '#10b981',
+    agentic_attack: '#a855f7', evasion_suspect: '#38bdf8',
   };
-  box.innerHTML = cats.slice(0, 8).map((c) => {
-    const pct = Math.max(4, Math.round((c.count / maxC) * 100));
-    const col = colors[c.category] || '#3b82f6';
-    return `<div class="cat-row">
-      <div class="cat-top"><span><strong>${esc(c.category.toUpperCase())}</strong> <span class="muted">(${esc(c.source)})</span></span><span class="num">${c.count}</span></div>
-      <div class="cat-track"><div class="cat-fill" style="width:${pct}%;background:${col}"></div></div>
-    </div>`;
-  }).join('');
+
+  const total = cats.reduce((acc, c) => acc + c.count, 0) || 1;
+  const top = cats.slice(0, 4);
+  if (cats.length > 4) {
+    const restCount = cats.slice(4).reduce((acc, c) => acc + c.count, 0);
+    top.push({ category: 'others', source: 'mixed', count: restCount });
+  }
+
+  const r = 54, cx = 80, cy = 80, circ = 2 * Math.PI * r;
+  let offset = 0;
+  const segments = top.map((c, idx) => {
+    const col = c.category === 'others' ? '#7c3aed' : (palette[c.category] || ['#3b82f6', '#06b6d4', '#10b981', '#f59e0b'][idx % 4]);
+    const frac = c.count / total;
+    const len = frac * circ;
+    const dash = `${len.toFixed(2)} ${(circ - len).toFixed(2)}`;
+    const seg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${col}" stroke-width="18" stroke-dasharray="${dash}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})" />`;
+    offset += len;
+    return { ...c, col, pct: ((c.count / total) * 100).toFixed(1), svg: seg };
+  });
+
+  const donutHtml = `
+    <div class="donut-wrap">
+      <svg viewBox="0 0 160 160" width="160" height="160">
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,175,224,0.12)" stroke-width="18" />
+        ${segments.map((s) => s.svg).join('')}
+      </svg>
+      <div class="donut-center">
+        <strong>${total}</strong>
+        <span>Total Vectors</span>
+      </div>
+    </div>
+  `;
+
+  const rowsHtml = `
+    <div class="vec-table">
+      <div class="vec-head">
+        <span>Vector (Type)</span>
+        <span class="num">Count</span>
+        <span class="num">Share</span>
+      </div>
+      ${segments.map((s) => `
+        <div class="vec-row">
+          <div class="vec-name">
+            <span class="vec-dot" style="background:${s.col}"></span>
+            <strong>${esc(s.category === 'others' ? 'Others' : s.category.toUpperCase())}</strong>
+            <span class="muted small">${s.category === 'others' ? '' : `(${esc(s.source)})`}</span>
+          </div>
+          <span class="num">${s.count}</span>
+          <span class="num muted">${s.pct}%</span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+
+  box.innerHTML = donutHtml + rowsHtml;
+}
+
+function platformIconSvg(osName) {
+  const low = (osName || '').toLowerCase();
+  if (low.includes('darwin') || low.includes('mac')) {
+    return '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/></svg>';
+  }
+  if (low.includes('win')) {
+    return '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/></svg>';
+  }
+  return '<svg class="ico" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>';
 }
 
 function renderOverviewAgents(list) {
   const tb = $('overview-agent-table');
   if (!list.length) {
-    tb.innerHTML = '<tr><td colspan="7" class="muted">No agents registered yet. Click "+ Add Agent" to deploy your first sensor.</td></tr>';
+    tb.innerHTML = '<tr><td colspan="8" class="muted">No agents registered yet. Click "+ Add Agent" to deploy your first sensor.</td></tr>';
     return;
   }
-  tb.innerHTML = list.map((a) => `
-    <tr class="clickable" onclick="openAgentDetail('${esc(a.agent_id)}')">
-      <td><strong>${esc(a.name)}</strong><div class="small muted">${esc(a.agent_id)}</div></td>
-      <td>${esc(a.os || '-')}</td>
-      <td><span class="pill pill-${esc(a.status)}">${esc(a.status)}</span></td>
-      <td class="small muted">${a.memory_mb ? a.memory_mb.toFixed(1) + ' MB' : '-'} / ${a.cpu_percent ? a.cpu_percent.toFixed(1) + '%' : '-'}</td>
-      <td class="num">${a.open_findings}</td>
-      <td class="num">${a.blocked_traffic}</td>
-      <td class="num">${a.hardened_rules}</td>
-    </tr>
-  `).join('');
+  tb.innerHTML = list.map((a) => {
+    const memPct = a.memory_mb ? Math.min(100, Math.max(12, Math.round((a.memory_mb / 64) * 100))) : 0;
+    const osLabel = a.os === 'darwin' ? 'macOS' : (a.os || 'pending');
+    return `
+      <tr class="clickable" onclick="openAgentDetail('${esc(a.agent_id)}')">
+        <td>
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="os-badge">${ICONS.server}</div>
+            <div>
+              <strong>${esc(a.name)}</strong>
+              <div class="small muted">${esc(a.agent_id)}</div>
+            </div>
+          </div>
+        </td>
+        <td><span class="platform-chip muted">${platformIconSvg(a.os)}<span>${esc(osLabel)}</span></span></td>
+        <td><span class="pill pill-${esc(a.status)}">${esc(a.status)}</span></td>
+        <td>
+          <div class="small">${a.memory_mb ? a.memory_mb.toFixed(1) + ' MB' : '-'} / ${a.cpu_percent ? a.cpu_percent.toFixed(1) + '%' : '-'}</div>
+          <div class="mem-bar-track"><div class="mem-bar-fill" style="width:${memPct}%"></div></div>
+        </td>
+        <td class="num ${a.open_findings > 0 ? 'danger' : ''}">${a.open_findings}</td>
+        <td class="num">${a.blocked_traffic}</td>
+        <td class="num">${a.hardened_rules}</td>
+        <td class="num" onclick="event.stopPropagation()">
+          <button class="btn btn-ghost small" onclick="openAgentDetail('${esc(a.agent_id)}')">${ICONS.eye}<span>Inspect</span></button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function renderKeyInsights(k, cats, blkDelta) {
+  const box = $('overview-insights');
+  if (!box) return;
+  const topCat = cats && cats.length ? cats[0] : null;
+  const totalVec = cats ? cats.reduce((a, c) => a + c.count, 0) : 0;
+  const topShare = topCat && totalVec > 0 ? Math.round((topCat.count / totalVec) * 100) : 0;
+
+  const findCard = k.open_findings === 0
+    ? { ico: 'kpi-ico-green', svg: ICONS.check, title: 'No Open Findings', sub: 'No malware, webshell, or judol detected.' }
+    : { ico: 'kpi-ico-red', svg: '<svg class="ico" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>', title: `${k.open_findings} Open Findings`, sub: 'Review file scanner alerts in Findings.' };
+
+  const blkSub = topCat
+    ? `Top vector: ${topCat.category.toUpperCase()} (${topShare}% of fleet vectors).`
+    : (blkDelta ? `${blkDelta} vs. earlier half of window.` : 'Traffic engine ready across active agents.');
+
+  const hardSub = k.total_incidents > 0
+    ? `${k.total_incidents} bypass incidents converted to rules.`
+    : 'Zero bypasses detected in active period.';
+
+  box.innerHTML = `
+    <div class="insights-grid">
+      <div class="insight-item">
+        <div class="card-ico kpi-ico-amber"><svg class="ico" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.7.6 1 1.4 1 2.3h6c0-.9.3-1.7 1-2.3A7 7 0 0 0 12 2z"/></svg></div>
+        <div>
+          <div class="insight-title">Key Insights</div>
+          <div class="insight-sub">Security highlights for the selected period.</div>
+        </div>
+      </div>
+      <div class="insight-item">
+        <div class="card-ico ${findCard.ico}">${findCard.svg}</div>
+        <div>
+          <div class="insight-title">${esc(findCard.title)}</div>
+          <div class="insight-sub">${esc(findCard.sub)}</div>
+        </div>
+      </div>
+      <div class="insight-item">
+        <div class="card-ico kpi-ico-amber"><svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
+        <div>
+          <div class="insight-title">${k.total_blocked} Attacks Blocked</div>
+          <div class="insight-sub">${esc(blkSub)}</div>
+        </div>
+      </div>
+      <div class="insight-item">
+        <div class="card-ico kpi-ico-green">${ICONS.shield}</div>
+        <div>
+          <div class="insight-title">${k.hardening_rules} Rules Hardened</div>
+          <div class="insight-sub">${esc(hardSub)}</div>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 // Agents View
