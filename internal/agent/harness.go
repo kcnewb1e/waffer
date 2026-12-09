@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -12,11 +14,13 @@ import (
 )
 
 var (
-	rxResponseLeak    = regexp.MustCompile(`(?i)(error in your SQL syntax|SQL syntax.*MySQL|Warning.*mysql_|pg_query\(\)|SQLiteException|ORA-\d{5}|DB_PASSWORD=|AWS_SECRET_ACCESS_KEY|root:x:0:0:|Fatal error:.*Uncaught|Traceback \(most recent call last\))`)
-	rxSuspiciousInput = regexp.MustCompile(`(?i)('|"\s*or\s|\.\./|<\s*/?\s*script|\$\{|\{\{|;\s*(id|cat|whoami|curl|wget)|eval\s*\(|<\?php)`)
-	rxDangerousXSS    = regexp.MustCompile(`(?i)(<\s*/?\s*script[^>]*>|<\s*svg\b[^>]*>|on(error|load|toggle|focus|mouseover|click)\s*=|javascript\s*:|(?:alert|confirm|prompt)\s*\([^)]*\))`)
-	rxDangerousCSTI   = regexp.MustCompile(`(?i)\{\{[^}]{0,120}(?:constructor|\$on|alert|confirm|prompt|eval|Function|process|_self|7\s*\*\s*7|document\.|window\.)[^}]{0,120}\}\}`)
-	rxEvasionSuspect  = regexp.MustCompile(`(?i)(<\s*/?\s*script\b|on(error|load|toggle|focus|click)\s*=|<\s*svg\b|\$\{jndi:|\{\{[^}]{0,120}(?:constructor|\$on|alert|eval|Function|7\s*\*\s*7)[^}]{0,120}\}\}|union\s+(all\s+)?select|\.\./\.\./|<\?php)`)
+	rxResponseLeak      = regexp.MustCompile(`(?i)(error in your SQL syntax|SQL syntax.*MySQL|Warning.*mysql_|pg_query\(\)|SQLiteException|ORA-\d{5}|DB_PASSWORD=|AWS_SECRET_ACCESS_KEY|root:x:0:0:|Fatal error:.*Uncaught|Traceback \(most recent call last\))`)
+	rxSuspiciousInput   = regexp.MustCompile(`(?i)('|"\s*or\s|\.\./|<\s*/?\s*script|\$\{|\{\{|;\s*(id|cat|whoami|curl|wget)|eval\s*\(|<\?php)`)
+	rxDangerousXSS      = regexp.MustCompile(`(?i)(<\s*/?\s*script[^>]*>|<\s*svg\b[^>]*>|on(error|load|toggle|focus|mouseover|click)\s*=|javascript\s*:|(?:alert|confirm|prompt)\s*\([^)]*\))`)
+	rxDangerousCSTI     = regexp.MustCompile(`(?i)\{\{[^}]{0,120}(?:constructor|\$on|alert|confirm|prompt|eval|Function|process|_self|7\s*\*\s*7|document\.|window\.)[^}]{0,120}\}\}`)
+	rxEvasionSuspect    = regexp.MustCompile(`(?i)(<\s*/?\s*script\b|on(error|load|toggle|focus|click)\s*=|<\s*svg\b|\$\{jndi:|\{\{[^}]{0,120}(?:constructor|\$on|alert|eval|Function|7\s*\*\s*7)[^}]{0,120}\}\}|union\s+(all\s+)?select|\.\./\.\./|<\?php)`)
+	rxResponseJudol     = regexp.MustCompile(`(?i)\b(?:judi\s*bola|taruhan\s*bola|mix\s*parlay|sbobet\w*|ibcbet\w*|slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(?:slot|hari\s*ini)|scatter\s*hitam|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan|bandar\s*(?:togel|bola)|situs\s*judi|agen\s*(?:bola|sbobet|slot|togel)|link\s*alternatif\s*(?:slot|togel|sbobet|judi)|togel\s*(?:hk|sgp|sdy|online))\b`)
+	rxResponseStoredXSS = regexp.MustCompile(`(?i)(<\s*script[^>]*>\s*(?:alert|confirm|prompt|eval\s*\(\s*atob|eval\s*\(\s*String\.fromCharCode)|<[a-z]{1,16}\b[^>]{0,160}\bon(?:error|load|toggle|focus|begin)\s*=\s*["']?\s*(?:alert|confirm|prompt|eval)\s*\()`)
 )
 
 // RecentRequest is kept in a small ring buffer to correlate post-request file drops and deduplicate logs.
@@ -59,6 +63,7 @@ type Inspector struct {
 	onEndpoint     func(method, path string)
 	onOffense      func(ip, severity string)
 	onCircuitBreak func(ruleID, reason string)
+	onFinding      func(shared.Finding)
 }
 
 func NewInspector(agentID, mode string, engine *RuleEngine, onTraffic func(shared.TrafficEvent), onIncident func(shared.BypassIncident), onEndpoint func(string, string)) *Inspector {
@@ -104,6 +109,12 @@ func (ins *Inspector) SetOffenseHook(fn func(ip, severity string)) {
 func (ins *Inspector) SetCircuitBreakHook(fn func(ruleID, reason string)) {
 	ins.mu.Lock()
 	ins.onCircuitBreak = fn
+	ins.mu.Unlock()
+}
+
+func (ins *Inspector) SetFindingHook(fn func(shared.Finding)) {
+	ins.mu.Lock()
+	ins.onFinding = fn
 	ins.mu.Unlock()
 }
 
@@ -313,6 +324,68 @@ func (ins *Inspector) EvaluatePostResponseDetailed(rr RecentRequest, status int,
 						CreatedAt:       time.Now().UTC(),
 					})
 				}
+			}
+		}
+	}
+
+	// Monitor rendered HTML pages for stored judol/gambling or active XSS injections across the site
+	if status > 0 && status < 500 && isHTMLResponse(contentType, respBody) {
+		var foundCat, foundRuleID, foundRuleName, foundMatch string
+		if m := rxResponseJudol.FindString(respBody); m != "" {
+			foundCat = "judol"
+			foundRuleID = "response_judol_content"
+			foundRuleName = "Rendered Web Content Judol / Gambling Injection"
+			foundMatch = m
+		} else if triggerType == "" {
+			if m := rxResponseStoredXSS.FindString(respBody); m != "" {
+				foundCat = "xss"
+				foundRuleID = "response_stored_xss"
+				foundRuleName = "Rendered Web Content Stored XSS"
+				foundMatch = m
+			}
+		}
+		if foundCat != "" && ins.allowEvasionTrigger(foundRuleID+"|"+rr.Path) {
+			sum := sha256.Sum256([]byte(rr.Path + "|" + strings.ToLower(foundMatch)))
+			hashHex := hex.EncodeToString(sum[:8])
+			ins.mu.Lock()
+			findingHook := ins.onFinding
+			ins.mu.Unlock()
+			if findingHook != nil {
+				findingHook(shared.Finding{
+					AgentID:     ins.agentID,
+					Category:    foundCat,
+					Severity:    "high",
+					FilePath:    "http:" + rr.Path,
+					FileHash:    hashHex,
+					LineNumber:  1,
+					RuleMatched: foundRuleName,
+					Snippet:     trunc(foundMatch, 220),
+					Status:      "open",
+					DetectedAt:  time.Now().UTC(),
+				})
+			}
+			if ins.onTraffic != nil {
+				ins.onTraffic(shared.TrafficEvent{
+					AgentID:         ins.agentID,
+					SourceIP:        rr.SourceIP,
+					Method:          rr.Method,
+					Path:            rr.Path,
+					Query:           trunc(rr.Query, 1024),
+					UserAgent:       trunc(rr.UserAgent, 300),
+					HeadersSample:   trunc(rr.HeadersSample, 4096),
+					BodySample:      trunc(rr.BodySample, 4096),
+					Category:        foundCat,
+					Severity:        "high",
+					Action:          "monitored",
+					RuleID:          foundRuleID,
+					RuleName:        foundRuleName,
+					MatchedField:    "response_html",
+					MatchedSample:   trunc(foundMatch, 200),
+					StatusCode:      status,
+					ResponseHeaders: trunc(respHeaders, 4096),
+					ResponseSample:  trunc(respBody, 4096),
+					CreatedAt:       time.Now().UTC(),
+				})
 			}
 		}
 	}

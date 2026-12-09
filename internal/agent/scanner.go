@@ -85,10 +85,10 @@ var (
 var rxDangerousJSSink = regexp.MustCompile(`(?i)(\beval\s*\(|\bnew\s+Function\s*\(|\batob\s*\(|document\.write\s*\(|window\.location|location\.(replace|assign|href)\b)`)
 
 var scanExtensions = map[string]bool{
-	".php": true, ".phtml": true, ".php5": true, ".php7": true, ".phar": true,
-	".js": true, ".mjs": true, ".ts": true, ".jsx": true, ".tsx": true,
-	".py": true, ".go": true, ".rb": true, ".asp": true, ".aspx": true, ".jsp": true,
-	".html": true, ".htm": true, ".htaccess": true, ".sh": true, ".ps1": true,
+	".php": true, ".php5": true, ".php7": true, ".php8": true, ".phtml": true, ".phar": true, ".inc": true,
+	".js": true, ".mjs": true, ".ts": true, ".jsx": true, ".tsx": true, ".vue": true, ".svelte": true,
+	".py": true, ".go": true, ".rb": true, ".asp": true, ".aspx": true, ".jsp": true, ".cgi": true, ".pl": true,
+	".html": true, ".htm": true, ".tpl": true, ".twig": true, ".svg": true, ".xml": true, ".htaccess": true, ".sh": true, ".ps1": true,
 }
 
 var skipDirs = map[string]bool{

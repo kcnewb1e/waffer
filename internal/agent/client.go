@@ -94,6 +94,11 @@ func NewRunner(cfg shared.AgentConfig) (*Runner, error) {
 			"reason":  reason,
 		}, nil)
 	})
+	r.inspector.SetFindingHook(func(f shared.Finding) {
+		go func() {
+			_ = r.postJSON("/api/agent/findings", []shared.Finding{f}, nil)
+		}()
+	})
 
 	// Inline Reverse Proxy (for explicit proxy mode or non-PHP apps with UpstreamURL)
 	if cfg.Mode == "proxy" && cfg.UpstreamURL != "" {

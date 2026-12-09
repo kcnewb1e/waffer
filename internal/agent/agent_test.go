@@ -706,3 +706,56 @@ func TestFormURLEncodedStoredXSSBlockedInProxyAndSensor(t *testing.T) {
 		t.Fatalf("expected PHP SensorServer to block URL-encoded POST XSS, got %+v", rep)
 	}
 }
+
+func TestRenderedWebContentMonitorsStoredJudolAndXSS(t *testing.T) {
+	eng := NewRuleEngine()
+	var findings []shared.Finding
+	var traffics []shared.TrafficEvent
+	var incidents int32
+
+	ins := NewInspector("agt_web", "auto", eng,
+		func(ev shared.TrafficEvent) { traffics = append(traffics, ev) },
+		func(shared.BypassIncident) { atomic.AddInt32(&incidents, 1) },
+		nil,
+	)
+	ins.SetFindingHook(func(f shared.Finding) {
+		findings = append(findings, f)
+	})
+
+	// 1. Clean GET article page with benign gaming terms must produce zero findings
+	ins.EvaluatePostResponseDetailed(RecentRequest{
+		SourceIP: "198.51.100.20",
+		Method:   "GET",
+		Path:     "/review-protocol-zero/",
+	}, 200, "Content-Type: text/html", "text/html", "<html><body><p>Game seru dengan mekanik bola dan slot inventori yang rapi.</p><script src=\"/app.js\"></script></body></html>")
+	if len(findings) != 0 || len(traffics) != 0 {
+		t.Fatalf("expected zero alerts for clean HTML page, got findings=%+v traffics=%+v", findings, traffics)
+	}
+
+	// 2. Stored judi bola spam rendered from DB on any page must raise Finding + monitored Traffic, without blocking GET visitors
+	ins.EvaluatePostResponseDetailed(RecentRequest{
+		SourceIP: "198.51.100.21",
+		Method:   "GET",
+		Path:     "/review-protocol-zero/",
+	}, 200, "Content-Type: text/html", "text/html", "<html><body><div class='comment'>Daftar situs judi bola resmi mix parlay terpercaya</div></body></html>")
+
+	// 3. Stored XSS already saved in DB rendered on another page
+	ins.EvaluatePostResponseDetailed(RecentRequest{
+		SourceIP: "198.51.100.22",
+		Method:   "GET",
+		Path:     "/rekap-final/",
+	}, 200, "Content-Type: text/html", "text/html", "<html><body><div class='comment'><img src=x onerror=alert(1)></div></body></html>")
+
+	if len(findings) != 2 {
+		t.Fatalf("expected 2 findings for stored judol + XSS rendered content, got %+v", findings)
+	}
+	if findings[0].Category != "judol" || findings[1].Category != "xss" {
+		t.Fatalf("unexpected finding categories: %+v", findings)
+	}
+	if len(traffics) != 2 || traffics[0].RuleID != "response_judol_content" || traffics[1].RuleID != "response_stored_xss" {
+		t.Fatalf("expected 2 monitored response content traffic events, got %+v", traffics)
+	}
+	if atomic.LoadInt32(&incidents) != 0 {
+		t.Fatalf("expected 0 bypass incidents (do not auto-block public GET routes for stored defacement), got %d", incidents)
+	}
+}

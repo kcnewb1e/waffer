@@ -573,58 +573,61 @@ define('WAFFER_SENSOR_ACTIVE', true);
         }
     }
 
-    // Post-response check for reflected XSS / error leaks when query or body is present
+    // Post-response check: always inspect requests with input, and fast-screen HTML pages for stored content injections
     $hasInput = (strpos($uri, '?') !== false || $body !== '' || $filesInfo !== '');
-    if ($hasInput) {
-        $captured = '';
-        @ob_start(function ($buf) use (&$captured) {
-            if (strlen($captured) < 24576) {
-                $captured .= substr($buf, 0, 24576 - strlen($captured));
-            }
-            return $buf;
-        });
+    $captured = '';
+    @ob_start(function ($buf) use (&$captured) {
+        if (strlen($captured) < 24576) {
+            $captured .= substr($buf, 0, 24576 - strlen($captured));
+        }
+        return $buf;
+    });
 
-        register_shutdown_function(function () use ($endpoint, $reqId, $ip, $method, $uri, $ua, $body, &$captured) {
-            $status = http_response_code();
-            if (!is_int($status) || $status === 0) $status = 200;
-            $ct = '';
-            $respHdrs = '';
-            foreach (headers_list() as $h) {
-                $parts = explode(':', $h, 2);
-                $hName = trim($parts[0] ?? '');
-                if (strcasecmp($hName, 'set-cookie') === 0) {
-                    $respHdrs .= $hName . ": [REDACTED]\n";
-                } else {
-                    $respHdrs .= $h . "\n";
-                }
-                if (stripos($h, 'content-type:') === 0) {
-                    $ct = trim(substr($h, 13));
-                }
-                if (strlen($respHdrs) > 4096) break;
+    register_shutdown_function(function () use ($endpoint, $reqId, $ip, $method, $uri, $ua, $body, $hasInput, &$captured) {
+        $status = http_response_code();
+        if (!is_int($status) || $status === 0) $status = 200;
+        $ct = '';
+        $respHdrs = '';
+        foreach (headers_list() as $h) {
+            $parts = explode(':', $h, 2);
+            $hName = trim($parts[0] ?? '');
+            if (strcasecmp($hName, 'set-cookie') === 0) {
+                $respHdrs .= $hName . ": [REDACTED]\n";
+            } else {
+                $respHdrs .= $h . "\n";
             }
-            if ($status >= 500 || stripos($ct, 'text/html') !== false || $captured !== '') {
-                $post = json_encode([
-                    'phase'        => 'post',
-                    'req_id'       => $reqId,
-                    'ip'           => $ip,
-                    'method'       => $method,
-                    'uri'          => $uri,
-                    'ua'           => $ua,
-                    'body'         => substr($body, 0, 4096),
-                    'status'       => $status,
-                    'resp_headers' => rtrim($respHdrs),
-                    'content_type' => $ct,
-                    'resp_sample'  => substr($captured, 0, 16384),
-                ]);
-                $fp2 = @stream_socket_client($endpoint, $e1, $e2, 0.045);
-                if ($fp2) {
-                    @stream_set_timeout($fp2, 0, 45000);
-                    @fwrite($fp2, $post . "\n");
-                    @fclose($fp2);
-                }
+            if (stripos($h, 'content-type:') === 0) {
+                $ct = trim(substr($h, 13));
             }
-        });
-    }
+            if (strlen($respHdrs) > 4096) break;
+        }
+        $isHTML = ($ct === '' || stripos($ct, 'text/html') !== false);
+        $hasAnomalyMarker = $isHTML && $captured !== '' && preg_match(
+            '/(?:judi\s*bola|taruhan\s*bola|mix\s*parlay|sbobet\w*|ibcbet\w*|slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(?:slot|hari)|scatter\s*hitam|bandar\s*(?:togel|bola)|situs\s*judi|agen\s*(?:bola|sbobet)|depo\s*pulsa\s*tanpa\s*potongan|<\s*script[^>]*>\s*(?:alert|confirm|prompt|eval\s*\(\s*atob|eval\s*\(\s*String\.fromCharCode)|on(?:error|load|toggle|begin)\s*=\s*["\x27]?\s*(?:alert|confirm|prompt|eval)\s*\(|error in your SQL syntax|Warning.*mysql_|Fatal error:.*Uncaught)/i',
+            $captured
+        );
+        if (($hasInput && ($status >= 500 || $isHTML || $captured !== '')) || $status >= 500 || $hasAnomalyMarker) {
+            $post = json_encode([
+                'phase'        => 'post',
+                'req_id'       => $reqId,
+                'ip'           => $ip,
+                'method'       => $method,
+                'uri'          => $uri,
+                'ua'           => $ua,
+                'body'         => substr($body, 0, 4096),
+                'status'       => $status,
+                'resp_headers' => rtrim($respHdrs),
+                'content_type' => $ct,
+                'resp_sample'  => substr($captured, 0, 16384),
+            ]);
+            $fp2 = @stream_socket_client($endpoint, $e1, $e2, 0.045);
+            if ($fp2) {
+                @stream_set_timeout($fp2, 0, 45000);
+                @fwrite($fp2, $post . "\n");
+                @fclose($fp2);
+            }
+        }
+    });
 
     // Chain any pre-existing auto_prepend_file safely
     if (is_file($chainFile)) {
