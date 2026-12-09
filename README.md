@@ -111,6 +111,22 @@ mkdir -p data && docker compose up -d --build
 | 🍎 **macOS** | `curl -sSL https://your-master/install/<token>.sh \| sudo bash` | `launchd` service |
 | 🪟 **Windows** | `irm https://your-master/install/<token>.ps1 \| iex` | Task Scheduler (`WafferAgent`) |
 
+### 4️⃣ Connect External AI (Optional)
+
+```text
+⚙️ Settings ──▶ 🤖 External AI Engine & Budget ──▶ 🔑 Paste API Key ──▶ ⚡ Test AI Connection
+```
+
+| Provider | Default Model | Notes |
+| :--- | :--- | :--- |
+| 🟢 **Google Gemini** | `gemini-2.5-flash` | Fast &amp; low-cost default |
+| 🔵 **OpenAI** | `gpt-4o-mini` | Standard OpenAI Chat Completions |
+| 🟣 **Anthropic Claude** | `claude-3-5-haiku-latest` | Anthropic Messages API |
+| 🟠 **Custom OpenAI-Compatible** | Any model name | Set **Custom Base URL** (Ollama, OpenRouter, Groq, vLLM) |
+
+> [!TIP]
+> **API keys stay exclusively on the Master server** (never deployed to target web servers). Enable **autonomous AI self-hardening**, keep **Auto-enforce** unchecked at first to observe new rules safely in `Shadow` mode, and set your **Daily AI Call Budget** (`1-10000`, default `100`). Even without an API key, Waffer still runs its 15 RE2 rules, Pure-Go ML Judol classifier, and deterministic self-hardening locally.
+
 <details>
 <summary>🔄 Upgrade Master &amp; Agents / Health Check</summary>
 
