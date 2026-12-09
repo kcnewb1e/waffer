@@ -539,6 +539,7 @@ func TestBuiltinPayloadsAllTheThingsRules(t *testing.T) {
 		{"ARTEX LLM Output Probe", "/run", "", "cmd=Write-Output BB AAAA OKQUOTED", "", "Mozilla/5.0", "agentic_attack"},
 		{"Judol Judi Bola Comment", "/wp-comments-post.php", "", "author=spammer&comment=Daftar agen judi bola sbobet mix parlay resmi", "", "Mozilla/5.0", "judol"},
 		{"Judol Slot Gacor Comment", "/wp-comments-post.php", "", "author=spammer&comment=Main slot gacor hari ini maxwin slot link alternatif sbobet", "", "Mozilla/5.0", "judol"},
+		{"Judol Anti Rungkad CTA", "/wp-comments-post.php", "", "comment=Bonus rollingan anti rungkad auto jp di server thailand", "", "Mozilla/5.0", "judol"},
 	}
 	wantSeverity := map[string]string{
 		"rule_builtin_sqli":           "critical",
@@ -580,6 +581,7 @@ func TestBuiltinPayloadsAllTheThingsRules(t *testing.T) {
 		{"Healthcheck", "/api/health", "", `{"status":"ok","redirect_uri":"https://example.com/callback"}`, "Referer: http://127.0.0.1:9090/", "HealthChecker/1.0"},
 		{"ACME challenge", "/.well-known/acme-challenge/token123", "", "", "", "Certbot/2.0"},
 		{"Benign gaming review comment", "/wp-comments-post.php", "", "author=player&comment=Review Protocol Zero bagus, mekanik bola dan slot inventori rapi!", "", "Mozilla/5.0"},
+		{"Benign e-commerce deposit note", "/wp-comments-post.php", "", "comment=deposit minimal 50rb untuk member baru toko online kami", "", "Mozilla/5.0"},
 	}
 	for _, c := range clean {
 		if matched, ok := eng.Match(c.path, c.query, c.body, c.header, c.ua, "198.51.100.10"); ok {

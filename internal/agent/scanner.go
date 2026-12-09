@@ -53,7 +53,7 @@ var scanSignatures = []sigRule{
 	// Judi Online (Judol) & SEO Spam / Cloaking
 	{
 		Name: "Judi Online Keyword / Spam Injection", Category: "judol", Severity: "high",
-		Regex: regexp.MustCompile(`(?i)(slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(hari|slot)|scatter\s*hitam|link\s*alternatif\s*(slot|togel|sbobet|judi)|bandar\s*(togel|bola)|situs\s*judi\s*(online|slot|bola)|judi\s*bola|taruhan\s*bola|agen\s*(bola|sbobet)|mix\s*parlay|sbobet|ibcbet|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan)`),
+		Regex: regexp.MustCompile(`(?i)(slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(hari|slot)|scatter\s*hitam|anti\s*rungkad|auto\s*jp|bonus\s*rollingan|bocoran\s*pola|server\s*thailand|link\s*alternatif\s*(slot|togel|sbobet|judi)|bandar\s*(togel|bola)|situs\s*judi\s*(online|slot|bola)|judi\s*bola|taruhan\s*bola|agen\s*(bola|sbobet)|mix\s*parlay|sbobet|ibcbet|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan)`),
 	},
 	{
 		Name: "Cloaking Googlebot / Search Crawler Redirect", Category: "judol", Severity: "high",
@@ -297,6 +297,11 @@ func (s *Scanner) scanSingleFile(agentID, path string) ([]shared.Finding, []shar
 				continue
 			}
 			loc := sig.Regex.FindStringIndex(line)
+			if loc == nil && sig.Category == "judol" {
+				if normLine := NormalizeJudolText(line); normLine != "" {
+					loc = sig.Regex.FindStringIndex(normLine)
+				}
+			}
 			if loc == nil {
 				continue
 			}

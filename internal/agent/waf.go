@@ -193,6 +193,13 @@ func (e *RuleEngine) MatchDetailed(reqPath, rawQuery, body, headersStr, userAgen
 			if m := cr.Regex.FindString(hay); m != "" {
 				return r, field, trunc(m, 120), true
 			}
+			if r.Category == "judol" {
+				if normHay := NormalizeJudolText(hay); normHay != "" {
+					if m := cr.Regex.FindString(normHay); m != "" {
+						return r, field, trunc(m, 120), true
+					}
+				}
+			}
 		} else if r.Pattern != "" && strings.Contains(strings.ToLower(hay), strings.ToLower(r.Pattern)) {
 			return r, field, trunc(r.Pattern, 120), true
 		}

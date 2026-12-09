@@ -819,3 +819,68 @@ func TestFrameworkAgnosticJSONEscapesAndLaravelSubdirPHP(t *testing.T) {
 		t.Fatalf("expected expandPHPWebroots + looksLikePHPWebroot to detect nested public/index.php in %v", expanded)
 	}
 }
+
+func TestJudolNormalizerAndHybridClassifier(t *testing.T) {
+	eng := NewRuleEngine()
+	eng.UpdateRules("h_judol", []shared.WAFRule{
+		{
+			ID:          "rule_builtin_judol_spam",
+			Name:        "Online Gambling (Judol / Judi Bola) Spam Injection",
+			Category:    "judol",
+			Severity:    "medium",
+			TargetField: "any",
+			Pattern:     `(?i)\b(?:judi\s*bola|slot\s*gacor|anti\s*rungkad|scatter\s*hitam)\b`,
+			IsRegex:     true,
+			Action:      "block",
+			Enabled:     true,
+		},
+	})
+	var events []shared.TrafficEvent
+	ins := NewInspector("agt_judol", "auto", eng, func(ev shared.TrafficEvent) {
+		events = append(events, ev)
+	}, nil, nil)
+
+	// 1. Unicode homoglyph + zero-width + leetspeak obfuscated spam must be caught via rule normalization
+	if blocked, _ := ins.InspectPre(RecentRequest{
+		SourceIP:   "203.0.113.10",
+		Method:     "POST",
+		Path:       "/wp-comments-post.php",
+		BodySample: "comment=𝐆𝐀\u200b𝐂𝐎𝐑𝟕𝟕 b0nu5 n3w m3mb3r 150% 4nt1 rungk4d",
+	}, false); !blocked {
+		t.Fatal("expected Unicode homoglyph + leetspeak obfuscated judol comment to be blocked")
+	}
+
+	// 2. Sneaky conversational dataset-style brand spam without explicit 'slot'/'judi' keywords
+	sneakyPayloads := []string{
+		"comment=berani coba procuan178 jawabannya modal tipis tapi bisa dapat hasil manis",
+		"comment=semoga rejekinya nular boss main di petir94",
+		"comment=ZEUS29 gacor parah min wd 5jt langsung cair",
+	}
+	for _, p := range sneakyPayloads {
+		if blocked, rule := ins.InspectPre(RecentRequest{
+			SourceIP:   "203.0.113.11",
+			Method:     "POST",
+			Path:       "/api/comments",
+			BodySample: p,
+		}, false); !blocked || rule.Category != "judol" {
+			t.Fatalf("expected hybrid classifier to block sneaky judol %q, got blocked=%v rule=%+v", p, blocked, rule)
+		}
+	}
+
+	// 3. Clean business/tech/gaming traffic must NEVER be blocked
+	cleanPayloads := []string{
+		"comment=deposit minimal 50rb untuk member baru toko online kami",
+		"comment=Review Protocol Zero bagus, mekanik bola dan slot inventori mantap!",
+		"comment=Pakai php82, nginx, dan docker compose port8080 di server linux",
+	}
+	for _, p := range cleanPayloads {
+		if blocked, rule := ins.InspectPre(RecentRequest{
+			SourceIP:   "198.51.100.40",
+			Method:     "POST",
+			Path:       "/wp-comments-post.php",
+			BodySample: p,
+		}, false); blocked {
+			t.Fatalf("clean web comment %q was falsely blocked by %+v", p, rule)
+		}
+	}
+}

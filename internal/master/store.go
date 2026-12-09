@@ -306,8 +306,8 @@ func (s *Store) seedBuiltinRules() error {
 		{
 			ID: "rule_builtin_judol_spam", AgentID: "*", Name: "Online Gambling (Judol / Judi Bola) Spam Injection",
 			Category: "judol", Severity: "medium", Source: "builtin", TargetField: "any",
-			Pattern: `(?i)(\b(?:judi\s*bola|taruhan\s*bola|mix\s*parlay|sbobet\w*|ibcbet\w*|nova88|cmd368|judol|slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(?:slot|hari\s*ini)|scatter\s*hitam|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan|bandar\s*(?:togel|bola)|situs\s*judi|agen\s*(?:bola|sbobet|slot|togel)|link\s*alternatif\s*(?:slot|togel|sbobet|judi)|bocoran\s*(?:slot|rtp|togel)|togel\s*(?:hk|sgp|sdy|hongkong|singapore|sidney|online))\b)`,
-			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks Indonesian gambling (judol, judi bola, slot gacor, togel, sbobet) comment and form spam injections", CreatedAt: now,
+			Pattern: `(?i)(\b(?:judi\s*bola|taruhan\s*bola|mix\s*parlay|sbobet\w*|ibcbet\w*|nova88|cmd368|judol|slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(?:slot|hari\s*ini)|scatter\s*hitam|anti\s*rungkad|auto\s*jp|bonus\s*rollingan|bocoran\s*pola\s*(?:gacor|slot)|server\s*thailand|modal\s*receh\s*cuan|freebet|min\s*wd|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan|bandar\s*(?:togel|bola)|situs\s*judi|agen\s*(?:bola|sbobet|slot|togel)|link\s*alternatif\s*(?:slot|togel|sbobet|judi)|bocoran\s*(?:slot|rtp|togel)|togel\s*(?:hk|sgp|sdy|hongkong|singapore|sidney|online))\b)`,
+			IsRegex: true, Action: "block", Enabled: true, Reason: "Blocks Indonesian gambling (judol, judi bola, slot gacor, togel, sbobet, anti rungkad, scatter hitam) spam injections", CreatedAt: now,
 		},
 	}
 

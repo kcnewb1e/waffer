@@ -19,7 +19,7 @@ var (
 	rxDangerousXSS      = regexp.MustCompile(`(?i)(<\s*/?\s*script[^>]*>|<\s*svg\b[^>]*>|on(error|load|toggle|focus|mouseover|click)\s*=|javascript\s*:|(?:alert|confirm|prompt)\s*\([^)]*\))`)
 	rxDangerousCSTI     = regexp.MustCompile(`(?i)\{\{[^}]{0,120}(?:constructor|\$on|alert|confirm|prompt|eval|Function|process|_self|7\s*\*\s*7|document\.|window\.)[^}]{0,120}\}\}`)
 	rxEvasionSuspect    = regexp.MustCompile(`(?i)(<\s*/?\s*script\b|on(error|load|toggle|focus|click)\s*=|<\s*svg\b|\$\{jndi:|\{\{[^}]{0,120}(?:constructor|\$on|alert|eval|Function|7\s*\*\s*7)[^}]{0,120}\}\}|union\s+(all\s+)?select|\.\./\.\./|<\?php)`)
-	rxResponseJudol     = regexp.MustCompile(`(?i)\b(?:judi\s*bola|taruhan\s*bola|mix\s*parlay|sbobet\w*|ibcbet\w*|slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(?:slot|hari\s*ini)|scatter\s*hitam|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan|bandar\s*(?:togel|bola)|situs\s*judi|agen\s*(?:bola|sbobet|slot|togel)|link\s*alternatif\s*(?:slot|togel|sbobet|judi)|togel\s*(?:hk|sgp|sdy|online))\b`)
+	rxResponseJudol     = regexp.MustCompile(`(?i)\b(?:judi\s*bola|taruhan\s*bola|mix\s*parlay|sbobet\w*|ibcbet\w*|slot\s*gacor|gacor\s*hari\s*ini|rtp\s*live\s*slot|maxwin\s*(?:slot|hari\s*ini)|scatter\s*hitam|anti\s*rungkad|auto\s*jp|bonus\s*(?:new\s*member|rollingan)|bocoran\s*pola|server\s*thailand|modal\s*receh|freebet|min\s*wd|pragmatic\s*play\s*gacor|depo\s*pulsa\s*tanpa\s*potongan|bandar\s*(?:togel|bola)|situs\s*judi|agen\s*(?:bola|sbobet|slot|togel)|link\s*alternatif\s*(?:slot|togel|sbobet|judi)|togel\s*(?:hk|sgp|sdy|online))\b`)
 	rxResponseStoredXSS = regexp.MustCompile(`(?i)(<\s*script[^>]*>\s*(?:alert|confirm|prompt|eval\s*\(\s*atob|eval\s*\(\s*String\.fromCharCode)|<[a-z]{1,16}\b[^>]{0,160}\bon(?:error|load|toggle|focus|begin)\s*=\s*["']?\s*(?:alert|confirm|prompt|eval)\s*\()`)
 )
 
@@ -210,6 +210,12 @@ func (ins *Inspector) InspectPre(req RecentRequest, fromLog bool) (blocked bool,
 		return action != "monitored" && action != "shadow" && !fromLog, rule
 	}
 
+	if !fromLog {
+		if jRule, jBlocked := ins.evaluateJudolHeuristic(req, bodyForMatch); jRule.ID != "" {
+			return jBlocked, jRule
+		}
+	}
+
 	if !fromLog && req.SourceIP != "" {
 		if bRule, bBlocked := ins.recordPreBehavior(req); bRule.ID != "" {
 			return bBlocked, bRule
@@ -218,6 +224,62 @@ func (ins *Inspector) InspectPre(req RecentRequest, fromLog bool) (blocked bool,
 
 	ins.RecordRecent(req)
 	return false, shared.WAFRule{}
+}
+
+func (ins *Inspector) evaluateJudolHeuristic(req RecentRequest, bodyForMatch string) (shared.WAFRule, bool) {
+	sampleText := strings.TrimSpace(req.Query + " " + bodyForMatch)
+	if sampleText == "" {
+		return shared.WAFRule{}, false
+	}
+	res := EvaluateJudolScore(sampleText)
+	if res.Verdict == "clean" {
+		return shared.WAFRule{}, false
+	}
+
+	rule := shared.WAFRule{
+		ID:       "heuristic_judol_ml",
+		Name:     "Judol Conversational / Obfuscated Spam",
+		Category: "judol",
+		Severity: "medium",
+	}
+	mode := ins.Mode()
+	action := "monitored"
+	status := http.StatusOK
+	if res.Verdict == "block" && mode != "monitor" {
+		action = "blocked"
+		status = http.StatusForbidden
+	}
+
+	ins.markSeen(req.SourceIP, req.Method, req.Path, req.Query)
+	if ins.onTraffic != nil {
+		var respHdrs, respBody string
+		if action == "blocked" {
+			respHdrs = "HTTP/1.1 403 Forbidden\nContent-Type: application/json"
+			respBody = fmt.Sprintf("{\n  \"blocked_by\": \"Waffer Agentic WAF\",\n  \"rule\": %q,\n  \"category\": \"judol\"\n}", rule.Name)
+		}
+		ins.onTraffic(shared.TrafficEvent{
+			AgentID:         ins.agentID,
+			SourceIP:        req.SourceIP,
+			Method:          req.Method,
+			Path:            req.Path,
+			Query:           trunc(req.Query, 1024),
+			UserAgent:       trunc(req.UserAgent, 300),
+			HeadersSample:   trunc(req.HeadersSample, 4096),
+			BodySample:      trunc(req.BodySample, 4096),
+			Category:        "judol",
+			Severity:        "medium",
+			Action:          action,
+			RuleID:          rule.ID,
+			RuleName:        rule.Name,
+			MatchedField:    "payload",
+			MatchedSample:   trunc(fmt.Sprintf("score=%.2f [%s]", res.Score, strings.Join(res.Signals, ", ")), 200),
+			StatusCode:      status,
+			ResponseHeaders: respHdrs,
+			ResponseSample:  respBody,
+			CreatedAt:       time.Now().UTC(),
+		})
+	}
+	return rule, action == "blocked"
 }
 
 func (ins *Inspector) checkRuleCircuitBreaker(ruleID string) (bool, string) {
@@ -335,7 +397,15 @@ func (ins *Inspector) EvaluatePostResponseDetailed(rr RecentRequest, status int,
 			foundRuleID = "response_judol_content"
 			foundRuleName = "Rendered Web Content Judol / Gambling Injection"
 			foundMatch = m
-		} else if triggerType == "" && isHTMLResp {
+		} else if normBody := NormalizeJudolText(respBody); normBody != "" {
+			if m := rxResponseJudol.FindString(normBody); m != "" {
+				foundCat = "judol"
+				foundRuleID = "response_judol_content"
+				foundRuleName = "Rendered Web Content Judol / Gambling Injection"
+				foundMatch = m
+			}
+		}
+		if foundCat == "" && triggerType == "" && isHTMLResp {
 			if m := rxResponseStoredXSS.FindString(respBody); m != "" {
 				foundCat = "xss"
 				foundRuleID = "response_stored_xss"
