@@ -390,10 +390,10 @@ input[type="checkbox"] {
 }
 .card-head h3, .card-head-rich h3 { margin: 0 0 2px; font-size: 15.5px; font-weight: 600; letter-spacing: -0.01em; }
 .card-head-rich {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 16px; margin-bottom: 20px; flex-wrap: wrap;
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 14px; margin-bottom: 18px; flex-wrap: wrap;
 }
-.card-title-group { display: flex; align-items: center; gap: 14px; }
+.card-title-group { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .card-ico {
   width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
@@ -489,37 +489,38 @@ input[type="checkbox"] {
 }
 
 /* Charts */
-.legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); }
-.leg { display: inline-flex; align-items: center; gap: 7px; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); white-space: nowrap; flex-shrink: 0; padding-top: 2px; }
+.leg { display: inline-flex; align-items: center; gap: 6px; }
 .sw { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
 .sw-dot { width: 8px; height: 8px; border-radius: 50%; }
 .sw-block { background: #f59e0b; }
 .sw-find { background: #ef4444; }
 .sw-hard { background: #10b981; }
-.chart-box { width: 100%; flex: 1; display: flex; align-items: center; min-height: 230px; }
+.chart-box { width: 100%; flex: 1; display: flex; align-items: center; min-height: 225px; }
 
 .vectors-panel {
-  display: grid; grid-template-columns: 168px minmax(0, 1fr);
-  gap: 22px; align-items: center; flex: 1;
+  display: grid; grid-template-columns: 152px minmax(0, 1fr);
+  gap: 20px; align-items: center; flex: 1;
 }
-@media (max-width: 1240px) {
+@media (max-width: 860px) {
   .vectors-panel { grid-template-columns: 1fr; justify-items: stretch; }
 }
 .donut-wrap {
-  position: relative; width: 160px; height: 160px; margin: 0 auto;
+  position: relative; width: 148px; height: 148px; margin: 0 auto;
   display: flex; align-items: center; justify-content: center;
 }
+.donut-wrap svg { width: 148px; height: 148px; }
 .donut-center {
   position: absolute; inset: 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center; text-align: center; pointer-events: none;
 }
-.donut-center strong { font-size: 24px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.donut-center span { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.donut-center strong { font-size: 22px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.donut-center span { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
 
-.vec-table { width: 100%; display: flex; flex-direction: column; gap: 4px; }
+.vec-table { width: 100%; display: flex; flex-direction: column; gap: 3px; }
 .vec-head, .vec-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) 54px 58px;
-  align-items: center; gap: 10px;
+  display: grid; grid-template-columns: minmax(0, 1fr) 52px 54px;
+  align-items: center; gap: 8px;
 }
 .vec-head {
   font-size: 10.5px; font-weight: 600; color: var(--muted);
@@ -534,7 +535,15 @@ input[type="checkbox"] {
 .vec-name { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vec-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 
-.fleet-table th, .fleet-table td { padding: 15px 16px; }
+.fleet-table th, .fleet-table td { padding: 14px 16px; }
+.timeline-table th, .timeline-table td { padding: 12px 14px; }
+.timeline-target {
+  max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.timeline-rule-sub {
+  max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  margin-top: 3px; font-size: 11.5px; color: var(--muted);
+}
 .mem-bar-track {
   width: 110px; height: 5px; border-radius: 99px;
   background: rgba(148, 175, 224, 0.14); overflow: hidden; margin-top: 6px;

@@ -439,10 +439,10 @@ async function loadOverview() {
 
   const effGran = data.granularity || state.granularity;
   const subMap = {
-    hour: 'Attack activity and defense actions over time (hourly). Click any point to inspect traffic.',
-    day: 'Attack activity and defense actions over time (daily). Click any point to inspect traffic.',
-    month: 'Attack activity and defense actions over time (monthly). Click any point to inspect traffic.',
-    year: 'Attack activity and defense actions over time (yearly). Click any point to inspect traffic.',
+    hour: 'Hourly activity (click point to filter)',
+    day: 'Daily activity (click point to filter)',
+    month: 'Monthly activity (click point to filter)',
+    year: 'Yearly activity (click point to filter)',
   };
   const tlSub = $('timeline-sub');
   if (tlSub) tlSub.textContent = subMap[effGran] || subMap.day;
@@ -483,7 +483,7 @@ async function loadTimelineTraffic(winFrom, winTo) {
   const params = new URLSearchParams({
     agent_id: state.agentFilter,
     tz_offset: String(tzOff),
-    limit: '40',
+    limit: '60',
   });
   if (state.selectedBucket) {
     params.set('bucket', state.selectedBucket);
@@ -494,48 +494,89 @@ async function loadTimelineTraffic(winFrom, winTo) {
   const data = await api('/api/traffic?' + params.toString());
   const events = data.events || [];
   state.timelineEvents = events;
+  state.timelinePage = 1;
+  state.timelineFrom = winFrom || '';
+  state.timelineTo = winTo || '';
+  renderTimelineTrafficCard();
+}
 
+function renderTimelineTrafficCard() {
+  const box = $('timeline-drill');
+  if (!box) return;
+  const events = state.timelineEvents || [];
+  const winFrom = state.timelineFrom || '';
+  const winTo = state.timelineTo || '';
   const scopeLabel = state.selectedBucket
     ? `Bucket: ${state.selectedBucket}`
     : `${winFrom || '-'} to ${winTo || '-'}`;
   const clearBtn = state.selectedBucket
-    ? `<button type="button" class="btn-link" style="font-size:11.5px;padding:2px 6px" onclick="clearTimelineBucket()">Show Full Range</button>`
+    ? `<button type="button" class="btn btn-ghost small" onclick="clearTimelineBucket()">Show Full Range</button>`
     : '';
 
-  const rowsHtml = events.length ? events.map((t) => {
+  const perPage = 6;
+  const totalPages = Math.max(1, Math.ceil(events.length / perPage));
+  state.timelinePage = Math.min(Math.max(1, state.timelinePage || 1), totalPages);
+  const start = (state.timelinePage - 1) * perPage;
+  const slice = events.slice(start, start + perPage);
+
+  const rowsHtml = slice.length ? slice.map((t) => {
     const reqTxt = `${t.method || 'GET'} ${t.path || '/'}${t.query ? '?' + t.query : ''}`;
     const payloadHint = t.matched_sample || t.body_sample || t.query || '-';
-    const d = new Date(t.created_at);
-    const timeStr = isNaN(d.getTime()) ? '-' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
     return `
-      <div class="timeline-ev-row" onclick="inspectTraffic('${esc(t.id)}')">
-        <span class="muted">${esc(timeStr)}</span>
-        <span class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.source_ip || '-')}</span>
-        <div style="min-width:0">
-          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><code class="code-inline">${esc(reqTxt)}</code></div>
-          <div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">${esc(t.rule_name || t.category)} &bull; ${esc(payloadHint)}</div>
-        </div>
-        <span><span class="tag-chip">${esc(t.category)}</span></span>
-        <span>${trafficStatusDot(t)}</span>
-        <button type="button" class="btn-icon-ghost btn-ico-box" onclick="event.stopPropagation();inspectTraffic('${esc(t.id)}')" data-tip="Inspect full HTTP request &amp; response">${ICONS.eye}</button>
-      </div>
+      <tr class="clickable" onclick="inspectTraffic('${esc(t.id)}')">
+        <td>${fmtTimeCell(t.created_at)}</td>
+        <td>${actorChip(t.source_ip || '-')}</td>
+        <td>
+          <div class="timeline-target"><code class="code-inline" title="${esc(reqTxt)}">${esc(reqTxt)}</code></div>
+          <div class="timeline-rule-sub" title="${esc(payloadHint)}">${esc(t.rule_name || t.category)} &bull; ${esc(payloadHint)}</div>
+        </td>
+        <td><span class="tag-chip">${esc(t.category)}</span></td>
+        <td>${trafficStatusDot(t)}</td>
+        <td class="num" onclick="event.stopPropagation()">
+          <button type="button" class="btn-icon-ghost btn-ico-box" onclick="inspectTraffic('${esc(t.id)}')" data-tip="Inspect full HTTP request &amp; response">${ICONS.eye}</button>
+        </td>
+      </tr>
     `;
-  }).join('') : `<div class="muted small">No attack or traffic events recorded in ${esc(scopeLabel)}.</div>`;
+  }).join('') : `<tr><td colspan="6" class="muted">No attack or traffic events recorded in ${esc(scopeLabel)}.</td></tr>`;
+
+  const pagerHtml = events.length > perPage
+    ? `<div class="pager">${renderPagerHtml(events.length, state.timelinePage, totalPages, 'setTimelinePage')}</div>`
+    : '';
 
   box.innerHTML = `
-    <div class="timeline-drill-head">
-      <div class="small">
-        <strong>Traffic Breakdown</strong>
-        <span class="muted">(${esc(scopeLabel)} &bull; ${events.length} event${events.length === 1 ? '' : 's'})</span>
+    <div class="card-head-rich" style="margin-bottom:16px">
+      <div class="card-title-group">
+        <div class="card-ico kpi-ico-amber"><svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+        <div>
+          <h3>Traffic Breakdown</h3>
+          <div class="muted small">${esc(scopeLabel)} &bull; ${events.length} event${events.length === 1 ? '' : 's'}</div>
+        </div>
       </div>
-      <div style="display:flex;align-items:center;gap:8px">
+      <div class="btn-row">
         ${clearBtn}
-        <button type="button" class="btn-link" style="font-size:11.5px;padding:2px 6px" onclick="openTrafficWithWindow('${esc(winFrom || '')}','${esc(winTo || '')}')">Open in Traffic View</button>
+        <button type="button" class="btn btn-ghost small" onclick="openTrafficWithWindow('${esc(winFrom)}','${esc(winTo)}')">Open Full Traffic View</button>
       </div>
     </div>
-    <div class="timeline-drill-list">${rowsHtml}</div>
+    <div class="table-wrap">
+      <table class="timeline-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Source</th>
+            <th>Request &amp; Payload</th>
+            <th>Category</th>
+            <th>Status</th>
+            <th class="num">Inspect</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+    ${pagerHtml}
   `;
 }
+
+window.setTimelinePage = (p) => { state.timelinePage = p; renderTimelineTrafficCard(); };
 
 window.clearTimelineBucket = () => {
   state.selectedBucket = '';
