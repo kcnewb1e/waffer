@@ -8,6 +8,7 @@
     <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Ready" />
     <img src="https://img.shields.io/badge/OS-Linux%20%7C%20macOS%20%7C%20Windows-10B981?style=flat-square" alt="Cross-Platform" />
     <img src="https://img.shields.io/badge/Mode-Zero--Config%20Auto-8B5CF6?style=flat-square" alt="Zero-Config Auto" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-F59E0B?style=flat-square" alt="Apache License 2.0" /></a>
   </p>
 
   <p>
@@ -156,3 +157,9 @@ python3 scripts/train_judol_model.py  # Re-train Pure-Go Judol weights
 ```
 
 </details>
+
+---
+
+## 📄 License
+
+Licensed under the [Apache License 2.0](LICENSE). Copyright 2026 kcnewb1e.
